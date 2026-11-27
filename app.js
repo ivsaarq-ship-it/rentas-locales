@@ -79,16 +79,29 @@ function migrar(e) {
   if (a.textoRequisitos && a.textoRequisitos.includes(TEXTO_REQUISITOS_ANTERIOR_FIRMAR)) a.textoRequisitos = a.textoRequisitos.replace(TEXTO_REQUISITOS_ANTERIOR_FIRMAR, "");
   if (!e.gastosPersonales) e.gastosPersonales = [];
   if (!e.prestamos) e.prestamos = [];
+  if (!e.categorias) e.categorias = {};
+  if (!e.recordados) e.recordados = {};
+  // Sergio, 27 nov 2026: «en diciembre … empieza a cobrarle a todos los inquilinos». Lo de antes quedó en el Excel.
+  if (!a.cobroDic26) {
+    for (const c of e.contratos) {
+      const desde = c.cobrarDesde || (c.inicio || "").slice(0, 7);
+      if (!c.terminado && desde && desde < "2026-12" && !e.pagos.some(p => p.contratoId === c.id && p.mes < "2026-12")) c.cobrarDesde = "2026-12";
+    }
+    a.cobroDic26 = true;
+  }
   if (!e.avisos) e.avisos = [];
   if (!e.historico) e.historico = {};
   // Decisiones de Sergio, 31 oct 2026: todo como dicen los contratos firmados.
   if (a.recargoPct === undefined) { a.recargoPct = 0; delete a.recargo; }
   // Sergio, 27 nov 2026: el recargo nunca se cobra; la app no lo suma (el contrato sigue diciendo 10 %).
   if (!a.sinRecargo) { a.recargoPct = 0; a.sinRecargo = true; }
+  // Sin intereses en pagarés (no se cobran) y préstamos = deudas de Sandra (Sergio, 27 nov 2026).
+  if (!a.pagares11) { a.interesPagare = ""; a.pagares11 = true; }
+  // Sergio, 27 nov 2026: «En los pagarés el interés es del 5%».
+  if (!a.interes5) { a.interesPagare = "5"; a.interes5 = true; }
   if (a.respuestaRenovacion === undefined) a.respuestaRenovacion = 30;
   if (a.arrendador === "Sandra Velasco") a.arrendador = "Sandra Velasco Soto";
   if (a.propietarias === undefined) a.propietarias = a.arrendador + " | ";
-  if (a.interesPagare === "") a.interesPagare = "10";
   if (!a.plantillaContrato || a.plantillaContrato.startsWith(INICIO_PLANTILLA_PROVISIONAL)) a.plantillaContrato = PLANTILLA_CONTRATO;
   const ren = { CRE: { "158-B": "159-B" }, STM: { "6102-A": "6102-B" } };
   for (const l of e.locales) if (ren[l.plazaId] && ren[l.plazaId][l.numero]) l.numero = ren[l.plazaId][l.numero];
@@ -185,10 +198,13 @@ const contratoActivo = localId => E.contratos.find(c => c.localId === localId &&
 const nombreLocal = l => `${plaza(l.plazaId).nombre} ${l.numero}`;
 
 // Cargo de un mes para un contrato: fecha de pago, límite con gracia, lo pagado y el estado.
-function cargo(c, mes) {
+function fechaCargo(c, mes) {
   const [y, m] = mes.split("-").map(Number);
   const ultimo = new Date(y, m, 0).getDate();
-  const fecha = `${mes}-${String(Math.min(Number(c.diaPago) || 1, ultimo)).padStart(2, "0")}`;
+  return `${mes}-${String(Math.min(Number(c.diaPago) || 1, ultimo)).padStart(2, "0")}`;
+}
+function cargo(c, mes) {
+  const fecha = fechaCargo(c, mes);
   const limite = sumarHabiles(fecha, Number(E.ajustes.gracia) || 0);
   const pagos = E.pagos.filter(p => p.contratoId === c.id && p.mes === mes);
   const pagado = pagos.reduce((s, p) => s + Number(p.monto || 0), 0);
@@ -207,13 +223,13 @@ function cargo(c, mes) {
   else if (pagado > 0) estado = "Parcial";
   return { contrato: c, mes, fecha, limite, pagado, renta, recargo, total, saldo, estado, pagos };
 }
-// Meses que se cobran: desde "cobrarDesde" hasta el mes actual (sin pasar del fin del contrato).
+// Un contrato cobra un mes desde "cobrarDesde". Vencido sin terminar: se sigue cobrando igual (el inquilino sigue en el local;
+// Sergio, 27 nov 2026: «empieza a cobrarle a todos los inquilinos»). Terminado o renovado: solo si el día de pago cae antes de que terminó.
+const cubreMes = (c, m) => m >= (c.cobrarDesde || c.inicio.slice(0, 7)) && (!c.terminado || fechaCargo(c, m) <= c.terminado);
 function mesesCobro(c, hasta = mesActual()) {
   const out = [];
-  const finMes = finC(c).slice(0, 7);
   let m = c.cobrarDesde || c.inicio.slice(0, 7);
-  const tope = hasta < finMes ? hasta : finMes;
-  while (m <= tope && out.length < 240) { out.push(m); m = sumarMeses(m, 1); }
+  while (m <= hasta && out.length < 240 && cubreMes(c, m)) { out.push(m); m = sumarMeses(m, 1); }
   return out;
 }
 const atrasos = c => mesesCobro(c).map(m => cargo(c, m)).filter(x => x.estado === "Atrasado");
@@ -260,6 +276,8 @@ function alertas() {
     if (f.length) A.push(["a", "Expediente incompleto", `${n} · falta: ${f.map(d => d.nombre.replace(/ del (inquilino|fiador)/, "")).slice(0, 2).join(", ")}${f.length > 2 ? "…" : ""}`, ir, docsQuePide(c).length ? [c.id, "documentos"] : null]);
     if (ineVencida(c)) A.push(["r", "INE vencida", n, ir, [c.id, "ine"]]);
   }
+  { const d = new Date().getDate(), m = mesParaRecordar(), pr = (d >= 25 || d <= 10) ? porRecordar(m) : [];
+    if (pr.length) A.unshift(["a", `Manda el recordatorio de renta de ${MESES[Number(m.slice(5)) - 1]}`, `${pr.length} ${pr.length === 1 ? "inquilino" : "inquilinos"} · un toque por cada uno`, "#/recordatorios/" + m]); }
   for (const g of E.gastos) {
     if (g.pagado || !g.vence) continue;
     const d = diasEntre(hoy, g.vence);
@@ -395,16 +413,16 @@ async function pedirUnaFoto() {
   });
 }
 // Cuántas fotos se piden de cada cosa (no deja subir más).
-const MAX_FOTOS = { compInq: 1, compFia: 1, pagRenta: 2, pagDep: 2, contrato: 6, fotosLicencia: 3, fotosEntrega: 3, fotosRecepcion: 3, inePropietaria: 2 };
+const MAX_FOTOS = { compInq: 1, compFia: 1, pagRenta: 11, contrato: 6, fotosLicencia: 3, fotosEntrega: 3, fotosRecepcion: 3, inePropietaria: 2 };
 const cabeFoto = (k, fotos) => (fotos || []).filter(Boolean).length < (MAX_FOTOS[k] || 99);
 const botonFoto = (k, fotos, accion, et = "Agregar foto") => (cabeFoto(k, fotos) ? `<button class="mas-foto" aria-label="${et}" onclick="${accion}">${ic("foto")}</button>` : "");
 // Dibujito según el giro del local (Sandra, 27 nov 2026).
 const GIROS = [[/ramen|sushi/i, "🍜"], [/mariscos|pescado/i, "🦐"], [/taco|cocina|alimentos|comida|chilaquil|antojito/i, "🌮"], [/brunch|caf[eé]|desayun/i, "☕"],
-  [/vino|licor|vinater|cerveza/i, "🍷"], [/minis[uú]per|abarrote|tienda|tiendita/i, "🛒"], [/est[eé]tica.*canin|veterin|mascota|perro/i, "🐶"],
+  [/minis[uú]per|abarrote|tienda|tiendita/i, "🛒"], [/vino|licor|vinater|cerveza/i, "🍷"], [/est[eé]tica.*canin|veterin|mascota|perro/i, "🐶"],
   [/barber/i, "💈"], [/est[eé]tica|spa|belleza|u[ñn]as|sal[oó]n/i, "💇"], [/electrodom/i, "📺"], [/panel|solar/i, "☀️"], [/seguridad/i, "🛡️"],
   [/fiesta|evento|decoraci/i, "🎉"], [/carpinter/i, "🪚"], [/purificad|agua/i, "💧"], [/ferreter|tornill|herramient/i, "🔩"], [/bodega|almac/i, "📦"],
   [/ropa|vestid|boutique/i, "👗"], [/marketing|digital|oficina|consultor/i, "💻"], [/fotograf/i, "📷"]];
-const giroIcono = g => { const x = GIROS.find(([r]) => r.test(g || "")); return `<span class="giro-ic" aria-hidden="true">${x ? x[1] : "🏪"}</span>`; };
+const giroIcono = (g, l) => { const x = GIROS.find(([r]) => r.test(g || "")); return `<span class="giro-ic" aria-hidden="true">${(l && l.icono) || (x ? x[1] : "🏪")}</span>`; };
 const miniaturas = ids => (ids || []).filter(Boolean).map(id => `<img class="mini" data-foto="${id}" onclick="verFoto('${id}')" alt="foto">`).join("");
 async function verFoto(id) {
   const b = await leerFoto(id);
@@ -502,12 +520,66 @@ function compartirContrato(id) {
   const f = pdf("", llenar(E.ajustes.plantillaContrato, datosContrato(c)), `Contrato ${nombreLocal(local(c.localId))}.pdf`);
   if (f) compartirArchivo(f, "Contrato");
 }
+// 11 pagarés de renta, del 2.º mes en adelante (el primer mes y el depósito se pagan al firmar). Sergio, 27 nov 2026.
+const MESES_MAY = MESES.map(m => m.toUpperCase());
+const fechaPagare = f => { const d = aFecha(f); return `${String(d.getDate()).padStart(2, "0")} DE ${MESES_MAY[d.getMonth()]} DE ${d.getFullYear()}`; };
+function pagaresPDF(c) {
+  if (!window.jspdf) { alert("Para hacer PDF necesitas internet la primera vez."); return null; }
+  const l = local(c.localId), a = E.ajustes, N = 11;
+  const doc = new window.jspdf.jsPDF({ unit: "pt", format: "letter" });
+  const PW = doc.internal.pageSize.getWidth(), PH = doc.internal.pageSize.getHeight(), M = 32, BW = PW - 2 * M, BH = (PH - 2 * M - 24) / 2;
+  const MOR = [91, 63, 160], CIELO = [207, 232, 250], GRIS = [90, 90, 90];
+  const ciudad = (a.ciudadFirma || "San Pedro Tlaquepaque").toUpperCase(), monto = Number(c.renta) || 0;
+  const montoTxt = `${pesos(monto)}.00 (${letras(monto).toUpperCase()})`;
+  for (let k = 1; k <= N; k++) {
+    const pos = (k - 1) % 2;
+    if (k > 1 && pos === 0) doc.addPage();
+    const x = M, y = M + pos * (BH + 24);
+    const vence = sumarMesesFecha(c.inicio, k), firma = sumarMesesFecha(c.inicio, k - 1);
+    // Marco y banda de color
+    doc.setDrawColor(...MOR); doc.setLineWidth(1.4); doc.roundedRect(x, y, BW, BH, 10, 10);
+    doc.setFillColor(...MOR); doc.roundedRect(x, y, BW, 40, 10, 10, "F"); doc.rect(x, y + 20, BW, 20, "F");
+    doc.setTextColor(255, 255, 255); doc.setFont("helvetica", "bold"); doc.setFontSize(18); doc.text("PAGARÉ", x + 16, y + 27);
+    doc.setFontSize(11); doc.text(`No. ${k} de ${N}`, x + 110, y + 26);
+    doc.setFillColor(255, 255, 255); doc.roundedRect(x + BW - 196, y + 8, 182, 24, 6, 6, "F");
+    doc.setTextColor(...MOR); doc.setFontSize(13); doc.text(`Bueno por ${pesos(monto)}.00`, x + BW - 105, y + 25, { align: "center" });
+    // Lugar y fecha, vencimiento
+    doc.setTextColor(40, 40, 40); doc.setFont("helvetica", "normal"); doc.setFontSize(9.5);
+    doc.text(`En ${ciudad}, JALISCO, a ${fechaPagare(firma)}.`, x + BW - 16, y + 58, { align: "right" });
+    doc.setFillColor(...CIELO); doc.roundedRect(x + 16, y + 66, BW - 32, 22, 5, 5, "F");
+    doc.setFont("helvetica", "bold"); doc.setFontSize(10.5);
+    doc.text(`Vence el ${fechaPagare(vence)}`, x + 26, y + 81);
+    doc.text(`Renta de ${nombreMes(vence.slice(0, 7))} · Local ${l.numero}`, x + BW - 26, y + 81, { align: "right" });
+    // Texto
+    doc.setFont("helvetica", "normal"); doc.setFontSize(9.5);
+    const cuerpo = `Debo y pagaré incondicionalmente por este pagaré a la orden de ${a.arrendador.toUpperCase()}, en ${ciudad}, JALISCO, el día ${fechaPagare(vence)}, la cantidad de ${montoTxt}, valor recibido a mi entera satisfacción por concepto de renta del local ${l.numero} de ${plaza(l.plazaId).nombre}, ${plaza(l.plazaId).direccion.replace(/\.+\s*$/, "")}. Este pagaré forma parte de una serie numerada del 1 al ${N} y todos están sujetos a la condición de que, al no pagarse cualquiera de ellos a su vencimiento, serán exigibles todos los que le sigan en número, además de los ya vencidos.${a.interesPagare ? ` Causará intereses moratorios del ${a.interesPagare}% mensual desde su vencimiento hasta su liquidación.` : ""}`;
+    const ls = doc.splitTextToSize(cuerpo, BW - 32); doc.text(ls, x + 16, y + 106, { lineHeightFactor: 1.35 });
+    // Firmas
+    const fy = y + BH - 74, col = (BW - 48) / 2;
+    const bloque = (cx, titulo, nombre, dom) => {
+      doc.setFont("helvetica", "bold"); doc.setFontSize(8.5); doc.setTextColor(...MOR); doc.text(titulo, cx, fy);
+      doc.setTextColor(40, 40, 40); doc.setFont("helvetica", "normal");
+      doc.text(doc.splitTextToSize(`Nombre: ${(nombre || "").toUpperCase()}`, col), cx, fy + 12);
+      doc.text(doc.splitTextToSize(`Domicilio: ${(dom || "").toUpperCase()}`, col).slice(0, 2), cx, fy + 23);
+      doc.setDrawColor(...GRIS); doc.setLineWidth(0.6); doc.line(cx, fy + 54, cx + col, fy + 54);
+      doc.setFontSize(8); doc.setTextColor(...GRIS); doc.text("Firma", cx + col / 2, fy + 64, { align: "center" });
+    };
+    bloque(x + 16, "SUSCRIPTOR", c.inquilino.nombre, c.inquilino.domicilio);
+    bloque(x + 32 + col, "AVAL", c.fiador.nombre, c.fiador.domicilio);
+    // Línea para cortar
+    if (pos === 0 && k < N) { doc.setDrawColor(170, 170, 170); doc.setLineDashPattern([4, 4], 0); doc.line(M, y + BH + 12, PW - M, y + BH + 12); doc.setLineDashPattern([], 0); doc.setFontSize(7); doc.setTextColor(150, 150, 150); doc.text("cortar aquí", PW / 2, y + BH + 9, { align: "center" }); }
+  }
+  return new File([doc.output("blob")], `Pagarés ${nombreLocal(l)}.pdf`, { type: "application/pdf" });
+}
+function sumarMesesFecha(f, n) {
+  const d = aFecha(f), dia = d.getDate();
+  const r = new Date(d.getFullYear(), d.getMonth() + n, 1);
+  r.setDate(Math.min(dia, new Date(r.getFullYear(), r.getMonth() + 1, 0).getDate()));
+  return iso(r);
+}
 function compartirPagares(id) {
-  const c = E.contratos.find(x => x.id === id), d = datosContrato(c);
-  const interes = E.ajustes.interesPagare ? `En caso de no pagar a su presentación, causará intereses moratorios del ${E.ajustes.interesPagare}% mensual.` : "";
-  const uno = (monto, concepto) => llenar(E.ajustes.plantillaPagare, { ...d, ARRENDADOR: E.ajustes.arrendador.toUpperCase(), MONTO: pesos(monto), MONTO_LETRA: letras(monto), CONCEPTO: concepto, INTERES: interes });
-  const texto = uno(c.renta, "un mes de renta") + "\n\n\n- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -\n\n\n" + uno(c.deposito, "depósito");
-  const f = pdf("", texto, `Pagarés ${nombreLocal(local(c.localId))}.pdf`);
+  const c = E.contratos.find(x => x.id === id);
+  const f = pagaresPDF(c);
   if (f) compartirArchivo(f, "Pagarés");
 }
 function textoRecibo(p) {
@@ -567,6 +639,38 @@ function mensajesWA(cid) {
   hoja(`<p class="sub">Se abre WhatsApp con el mensaje listo; lo puedes cambiar antes de enviar.</p>` +
     ops.map(([t, txt]) => `<button class="btn wa" onclick="avisoWA('${cid}','${t}')">${ic("wa")}${txt}</button>`).join(""), "Mensaje a " + c.inquilino.nombre);
 }
+// Recordatorios del mes: a todos los que no han pagado (antes de la fecha: «vence el…»; después: «venció el…»).
+const mesParaRecordar = () => (new Date().getDate() >= 25 ? sumarMeses(mesActual(), 1) : mesActual());
+const sinPagar = mes => activos().filter(c => mesesCobro(c, mes).includes(mes)).map(c => cargo(c, mes)).filter(x => x.estado !== "Pagado");
+const porRecordar = mes => sinPagar(mes).filter(x => !((E.recordados || {})[mes] || []).includes(x.contrato.id));
+function mensajeRecordatorio(c, mes) {
+  const x = cargo(c, mes), l = local(c.localId), hola = `Hola ${c.inquilino.nombre.split(" ")[0]}`;
+  return x.estado === "Atrasado"
+    ? `${hola}, te recuerdo que la renta de ${nombreMes(mes)} del local ${l.numero} (${pesos(x.saldo)}) venció el ${fechaBonita(x.fecha)}. ¿Me confirmas tu pago, por favor? Gracias.`
+    : `${hola}, te recuerdo que tu renta de ${nombreMes(mes)} del local ${l.numero} (${pesos(x.saldo)}) vence el ${fechaBonita(x.fecha)}. Gracias.`;
+}
+async function recordarMes(cid, mes) {
+  const c = E.contratos.find(x => x.id === cid);
+  whatsapp(c.inquilino.tel, mensajeRecordatorio(c, mes));
+  E.recordados = E.recordados || {};
+  const ya = (E.recordados[mes] = E.recordados[mes] || []);
+  if (!ya.includes(cid)) ya.push(cid);
+  await guardar(); render();
+}
+function vRecordatorios(arg) {
+  const mes = /^\d{4}-\d{2}$/.test(arg || "") ? arg : mesParaRecordar();
+  const xs = sinPagar(mes), ya = (E.recordados || {})[mes] || [];
+  const sinTel = xs.filter(x => !x.contrato.inquilino.tel).length;
+  pantalla("Recordatorios", nombreMes(mes), `
+    <div class="mesnav"><a href="#/recordatorios/${sumarMeses(mes, -1)}" aria-label="Mes anterior"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></a><b>${nombreMes(mes)}</b><a href="#/recordatorios/${sumarMeses(mes, 1)}" aria-label="Mes siguiente">${ic("flecha")}</a></div>
+    <div class="kpi"><span>Faltan por recordar</span><b>${xs.filter(x => !ya.includes(x.contrato.id)).length} de ${xs.length}</b><span>Toca «Mandar» y se abre WhatsApp con el mensaje listo.</span></div>
+    ${sinTel ? `<div class="card aviso">${sinTel} sin teléfono: WhatsApp te pedirá elegir el chat. Captura su teléfono en «Editar datos del inquilino» para que sea un solo toque.</div>` : ""}
+    <div class="card">${xs.length ? xs.map(x => {
+      const c = x.contrato, l = local(c.localId), hecho = ya.includes(c.id);
+      return `<div class="fila">${giroIcono(c.giro || l.giro, l)}<div><b>${esc(c.inquilino.nombre)} · ${esc(l.numero)}</b><small>${pesos(x.saldo)} · ${x.estado === "Atrasado" ? "venció" : "vence"} ${fechaBonita(x.fecha)}</small></div>
+        <button class="btn ${hecho ? "sec" : "wa"} chico rec-btn" onclick="recordarMes('${c.id}','${mes}')" aria-label="${hecho ? "Mandar otra vez" : "Mandar"} recordatorio a ${esc(c.inquilino.nombre)}">${hecho ? "✓ Enviado" : ic("wa") + "Mandar"}</button></div>`;
+    }).join("") : '<div class="vacio">Todos pagaron 🎉</div>'}</div>`, "#/pagos/" + mes);
+}
 function recordatorioWA(cid, mes) {
   const c = E.contratos.find(x => x.id === cid), x = cargo(c, mes), l = local(c.localId);
   whatsapp(c.inquilino.tel, `Hola ${c.inquilino.nombre.split(" ")[0]}, te recuerdo que la renta de ${nombreMes(mes)} del local ${l.numero} (${pesos(x.saldo)}) venció el ${fechaBonita(x.fecha)}. ¿Me confirmas tu pago, por favor? Gracias.`);
@@ -621,19 +725,19 @@ function vInicio() {
   const A = alertas();
   // Cuánto debería haber en el banco este mes: cobrado − gastos − personal − préstamos (+ abonos de préstamos que regresaron).
   const cm = cierreDe(mes), enMes = f => (f || "").startsWith(mes);
-  const prestado = (E.prestamos || []).filter(x => enMes(x.fecha)).reduce((t, x) => t + Number(x.monto || 0), 0);
-  const regreso = (E.prestamos || []).flatMap(x => x.abonos || []).filter(a => enMes(a.fecha)).reduce((t, a) => t + Number(a.monto || 0), 0);
-  const banco = cm.ingresos - cm.gastos - cm.reparaciones - cm.personales - prestado + regreso;
+  // Préstamo = lo que pagaste este mes de tus deudas (no es ingreso).
+  const pagoPrestamos = (E.prestamos || []).flatMap(x => x.abonos || []).filter(a => enMes(a.fecha)).reduce((t, a) => t + Number(a.monto || 0), 0);
+  const banco = cm.ingresos - cm.gastos - cm.reparaciones - cm.personales - pagoPrestamos;
   pantalla("Hola, " + E.ajustes.arrendador.split(" ")[0], fechaHoy, `
     <div class="kpis cinco">
       <a class="kpi" href="#/pagos/${mes}"><span>Cobrados</span><b>${pesos(cm.ingresos)}</b></a>
       <a class="kpi" href="#/gastos"><span>Gastos</span><b>${pesos(cm.gastos + cm.reparaciones)}</b></a>
       <a class="kpi" href="#/personales/${mes}"><span>Personal</span><b>${pesos(cm.personales)}</b></a>
-      <a class="kpi" href="#/prestamos"><span>Préstamo</span><b>${pesos(prestado - regreso)}</b></a>
+      <a class="kpi" href="#/prestamos"><span>Préstamo</span><b>${pesos(pagoPrestamos)}</b></a>
       <a class="kpi banco" href="#/cierre/${mes}"><span>Bancos</span><b class="${banco < 0 ? "rojo" : ""}">${pesos(banco)}</b></a>
     </div>
-    <div class="cuatro"><a class="btn" href="#/pagos/${mes}">${ic("pago")}Pago</a><button class="btn sec" onclick="editarGasto('')">${ic("gasto")}Gasto</button>
-      <button class="btn sec" onclick="editarPersonal('', '${mes}')">${ic("gasto")}Personal</button><button class="btn sec" onclick="editarPrestamo('')">${ic("mas")}Préstamo</button></div>
+    <div class="cuatro"><a class="btn" href="#/pagos/${mes}">${ic("pago")}Pago</a><button class="btn sec" onclick="movimiento('gasto')">${ic("gasto")}Gasto</button>
+      <button class="btn sec" onclick="movimiento('personal')">${ic("gasto")}Personal</button><button class="btn sec" onclick="movimiento('prestamo')">${ic("mas")}Préstamo</button></div>
     <details class="card ocupacion"><summary><b>Ocupación</b> · ${rent} de ${E.locales.length} rentados</summary>
       <div class="dato"><span>Rentados</span><a href="#/locales">${rent} de ${E.locales.length} · ${E.locales.length ? Math.round((rent / E.locales.length) * 100) : 0}%</a></div>
       <div class="dato"><span>Vacíos</span><a href="#/vacios">${vac} listos para rentar</a></div>
@@ -688,7 +792,7 @@ function vLocales(soloVacios) {
         const sub = [l.nivel, c ? c.inquilino.nombre : ""].filter(Boolean).join(" · ");
         const est = estadoLocal(l);
         if (est[0] === "Atrasado") est[0] = "Debe " + pesos(atrasos(c).reduce((s, x) => s + x.saldo, 0));
-        return `<a class="fila" href="${soloVacios ? "#/rentar/" + l.id : "#/local/" + l.id}">${giroIcono(l.giro)}<div><b>${esc(l.numero)}${l.giro ? " · " + esc(l.giro) : ""}</b><small>${esc(sub)}</small></div>${chip(est)}</a>`;
+        return `<a class="fila" href="${soloVacios ? "#/rentar/" + l.id : "#/local/" + l.id}">${giroIcono(l.giro, l)}<div><b>${esc(l.numero)}${l.giro ? " · " + esc(l.giro) : ""}</b><small>${esc(sub)}</small></div>${chip(est)}</a>`;
       }).join("")}</details>`;
   }).join("");
   pantalla(soloVacios ? "Elige el local" : "Locales", soloVacios ? "Locales disponibles" : E.plazas.length + " plazas",
@@ -712,7 +816,7 @@ function vLocal(id) {
   const l = local(id);
   if (!l) return (location.hash = "#/locales");
   const p = plaza(l.plazaId), c = contratoActivo(id);
-  let h = `<div class="card"><div class="plaza">${giroIcono(l.giro)}${esc(l.numero)}${l.giro ? " · " + esc(l.giro) : ""} ${chip(estadoLocal(l))}</div>
+  let h = `<div class="card"><div class="plaza">${giroIcono(l.giro, l)}${esc(l.numero)}${l.giro ? " · " + esc(l.giro) : ""} ${chip(estadoLocal(l))}</div>
     <div class="dato"><span>Plaza</span>${esc(p.nombre)}</div><div class="dato"><span>Nivel</span>${esc(l.nivel || "—")}</div>
     ${l.notas ? `<div class="dato"><span>Notas</span>${esc(l.notas)}</div>` : ""}
     <button class="btn sec chico" onclick="editarLocal('${id}')">Editar local</button></div>`;
@@ -812,9 +916,9 @@ function vPagos(mes) {
     <div class="card">${cs.length ? cs.map(x => {
       const c = x.contrato, l = local(c.localId);
       const sub = x.estado === "Pagado" ? "Pagó " + fechaBonita(x.pagos[x.pagos.length - 1].fecha) : x.pagado ? `Pagó ${pesos(x.pagado)} de ${pesos(x.total)}` : `${pesos(x.total)} · gracia hasta ${fechaBonita(x.limite)}`;
-      return `<div class="fila" onclick="detalleCargo('${c.id}','${mes}')">${giroIcono(c.giro || l.giro)}<div><b>${esc(c.inquilino.nombre)} · ${esc(l.numero)}</b><small>${esc(plaza(l.plazaId).nombre)} · ${sub}</small></div>${chip([x.estado, x.estado === "Pagado" ? "v" : x.estado === "Atrasado" ? "r" : "a"])}</div>`;
+      return `<div class="fila" onclick="detalleCargo('${c.id}','${mes}')">${giroIcono(c.giro || l.giro, l)}<div><b>${esc(c.inquilino.nombre)} · ${esc(l.numero)}</b><small>${esc(plaza(l.plazaId).nombre)} · ${sub}</small></div>${chip([x.estado, x.estado === "Pagado" ? "v" : x.estado === "Atrasado" ? "r" : "a"])}</div>`;
     }).join("") : `<div class="vacio">${filtroPagos === "cobrar" ? "Nada por cobrar" : "Aún no hay pagos"}</div>`}</div>
-    ${atr.length ? `<button class="btn wa" onclick="recordarTodos('${mes}')">${ic("wa")}${atr.length === 1 ? "Recordar al atrasado" : `Recordar a los ${atr.length} atrasados`}</button>` : ""}
+    ${porCobrar.length ? `<a class="btn wa" href="#/recordatorios/${mes}">${ic("wa")}Mandar recordatorios (${porCobrar.length})</a>` : ""}
     <a class="btn sec" href="#/calendario">${ic("cal")}Ver calendario de locales</a>
     <a class="btn sec" href="#/cierre">${ic("pdf")}Cierre de mes</a>
     <a class="btn sec" href="#/banco">${ic("banco")}Revisar con estado de cuenta</a>
@@ -833,7 +937,7 @@ function detalleCargo(cid, mes) {
       ${p.foto ? miniaturas([p.foto]) : ""}
       <div class="tres"><button class="btn wa chico" onclick="reciboWA('${p.id}')">Recibo WhatsApp</button><button class="btn sec chico" onclick="reciboPDF('${p.id}')">Recibo PDF</button><button class="btn peligro chico" onclick="borrarPago('${p.id}')">Borrar</button></div></div>`).join("")}
     ${x.saldo > 0 ? `<div class="dos"><button class="btn" onclick="registrarPago('${cid}','${mes}')">Registrar pago</button><button class="btn sec" onclick="abonar('${cid}','${mes}')">${ic("mas")}Abono</button></div>` : ""}
-    ${x.estado === "Atrasado" ? `<button class="btn wa" onclick="recordatorioWA('${cid}','${mes}')">Recordarle por WhatsApp</button>` : ""}`, c.inquilino.nombre + " · " + nombreMes(mes));
+    ${x.saldo > 0 ? `<button class="btn wa" onclick="recordarMes('${cid}','${mes}')">${ic("wa")}Recordarle por WhatsApp</button>` : ""}`, c.inquilino.nombre + " · " + nombreMes(mes));
 }
 // Lee el monto de la foto de un ticket o comprobante: el que va junto a TOTAL/IMPORTE/MONTO, o el más grande.
 function montoDeTicket(texto) {
@@ -1313,8 +1417,11 @@ function editarLocal(id) {
   const l = local(id);
   formulario("Editar local", [
     ["numero", "Número de local"], ["nivel", "Nivel", "select", ["", "Planta baja", "1er nivel", "2do nivel", "3er nivel"]],
-    ["giro", "Giro"], ["estado", "Estado", "select", [["rentado", "Rentado"], ["vacio", "Vacío"], ["venta", "En venta/renta"], ["entrega", "Por entregar"]]], ["notas", "Notas", "textarea", 3],
-  ], l, d => {
+    ["giro", "Giro"], ["estado", "Estado", "select", [["rentado", "Rentado"], ["vacio", "Vacío"], ["venta", "En venta/renta"], ["entrega", "Por entregar"]]], ["icono", "Dibujo", "select", [["", "Según el giro"], ...[...new Set(["🌮", "🍳", "🍲", "🦐", "🍜", "☕", "🥞", "🍷", "🛒", "🐶", "💈", "💇", "📺", "☀️", "🛡️", "🎉", "🪚", "💧", "🔩", "📦", "👗", "💻", "📷", "🏪", ...(l.icono ? [l.icono] : [])])].map(e => [e, e])]],
+    ["iconoPropio", "O pon tu propio dibujo (emoji del teclado)"], ["notas", "Notas", "textarea", 3],
+  ], { ...l, iconoPropio: "" }, d => {
+    const propio = primerDibujo(d.iconoPropio); delete d.iconoPropio;
+    if (propio) d.icono = propio;
     if (d.estado !== "rentado" && contratoActivo(id)) { alert("Primero termina el contrato del inquilino."); return false; }
     Object.assign(l, d);
   });
@@ -1490,13 +1597,16 @@ function vGastos() {
     + E.reparaciones.filter(r => r.quienPaga !== "Inquilino" && (r.fecha || "").startsWith(y)).reduce((s, r) => s + Number(r.costo || 0), 0);
   pantalla("Gastos", String(y), `
     <div class="kpi"><span>Gastado en ${y} (incluye reparaciones)</span><b>${pesos(delAño)}</b></div>
-    <button class="btn" onclick="editarGasto('')">${ic("mas")}Agregar gasto</button>
+    <div class="dos"><button class="btn" onclick="movimiento('gasto')">${ic("mas")}Agregar gasto</button><a class="btn sec" href="#/categorias/gasto">${ic("ajustes")}Categorías</a></div>
+    <button class="btn sec chico" onclick="editarGasto('')">${ic("cal")}Gasto por pagar (con fecha límite)</button>
     <div class="card">${gs.length ? gs.map(g => `<div class="fila" onclick="editarGasto('${g.id}')"><div>${esc(g.concepto)}<small>${esc(plaza(g.plazaId).nombre)} · ${g.pagado ? "pagado " + fechaBonita(g.fecha) : "vence " + fechaBonita(g.vence)}</small></div><span>${pesos(g.monto)} ${g.pagado ? "" : chip(["Por pagar", "a"])}</span></div>`).join("") : '<div class="vacio">Sin gastos. Agrega predial, agua, mantenimiento…</div>'}</div>`, "#/mas");
 }
 function editarGasto(gid) {
   const g = E.gastos.find(x => x.id === gid) || { id: "G" + uid(), concepto: "", categoria: "Predial", plazaId: E.plazas[0].id, monto: "", vence: "", fecha: "", pagado: false, nuevo: true };
   const v = { ...g, plaza: plaza(g.plazaId).nombre, pagadoTxt: g.pagado ? "Sí" : "No" };
-  formulario(g.nuevo ? "Nuevo gasto" : "Gasto", [["concepto", "Concepto"], ["categoria", "Tipo", "select", ["Predial", "Agua", "Luz áreas comunes", "Mantenimiento", "Seguro", "Impuestos", "Otro"]],
+  const cats = categorias("gasto").map(([n]) => n);
+  if (g.categoria && !cats.includes(g.categoria)) cats.push(g.categoria);
+  formulario(g.nuevo ? "Nuevo gasto" : "Gasto", [["concepto", "Concepto"], ["categoria", "Categoría", "select", cats],
     ["plaza", "Plaza", "select", E.plazas.map(p => p.nombre)], ["monto", "Monto", "number"], ["vence", "Fecha límite (para recordarte)", "date"],
     ["pagadoTxt", "¿Ya se pagó?", "select", ["No", "Sí"]], ["fecha", "Fecha en que se pagó", "date"]], v, d => {
     g.plazaId = E.plazas.find(p => p.nombre === d.plaza).id;
@@ -1517,7 +1627,7 @@ function vPersonales(arg) {
   pantalla("Gastos personales", nombreMes(mes), `
     <div class="mesnav"><a href="#/personales/${sumarMeses(mes, -1)}" aria-label="Mes anterior"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></a><b>${nombreMes(mes)}</b><a href="#/personales/${sumarMeses(mes, 1)}" aria-label="Mes siguiente">${ic("flecha")}</a></div>
     <div class="cifras"><div><span>Este mes</span><b>${pesos(total)}</b></div><div><span>En ${año}</span><b>${pesos(delAño)}</b></div></div>
-    <button class="btn" onclick="editarPersonal('', '${mes}')">${ic("mas")}Agregar gasto personal</button>
+    <div class="dos"><button class="btn" onclick="editarPersonal('', '${mes}')">${ic("mas")}Agregar gasto personal</button><a class="btn sec" href="#/categorias/personal">${ic("ajustes")}Categorías</a></div>
     <div class="card">${gs.length ? gs.map(g => `<div class="fila" onclick="editarPersonal('${g.id}')"><div>${esc(g.concepto)}${g.nota ? `<small>${esc(g.nota)}</small>` : ""}</div><span>${pesos(g.monto)}</span></div>`).join("") : '<div class="vacio">Sin gastos personales este mes</div>'}</div>
     <p class="sub" style="font-weight:400">No se mezclan con los gastos de los locales. En el cierre de mes se restan de lo que queda por entregar.</p>`, "#/mas");
 }
@@ -1536,38 +1646,188 @@ async function borrarPersonal(gid) {
   await guardar(); cerrarHoja(); render();
 }
 
-/* ===== Préstamos: dinero prestado y sus abonos ===== */
-const saldoPrestamo = x => Number(x.monto || 0) - (x.abonos || []).reduce((s, a) => s + Number(a.monto || 0), 0);
+/* ===== Captura rápida (como la app que usa Sandra): monto con teclado numérico, categoría, nota, guardar ===== */
+const CAT_GASTO = [["Predial", "🏛️"], ["Agua", "💧"], ["Luz áreas comunes", "💡"], ["Mantenimiento", "🧹"], ["Reparación", "🔧"], ["Material", "🧱"], ["Impuestos", "🧾"], ["Otro", "📌"]];
+const CAT_PERSONAL = [["Súper", "🛒"], ["Farmacia", "💊"], ["Gasolina", "⛽"], ["Escuela", "🎒"], ["Médico", "🩺"], ["Tarjeta", "💳"], ["Efectivo", "💵"], ["Otro", "📌"]];
+const PALABRAS_CAT = [[/sueldo|n[oó]mina/i, "💼"], [/renta|alquiler/i, "🏠"], [/efectivo|retiro/i, "💵"], [/s[uú]per|walmart|soriana|oxxo|cremer/i, "🛒"], [/tarjeta|platinum|oro|banco|santander|banamex/i, "💳"],
+  [/escuela|colegi|inscrip/i, "🎒"], [/farmac|medicin|vitamin/i, "💊"], [/gasolin|gas\b/i, "⛽"], [/m[eé]dic|doctor|dentist|ginec|estudio|chopo|rehab|orto/i, "🩺"], [/comida|tacos|pizza|pollo|restau/i, "🍽️"],
+  [/uber|taxi|camion/i, "🚕"], [/luz|cfe/i, "💡"], [/agua|pipa/i, "💧"], [/celular|internet|telmex|sky|tel[eé]fono/i, "📱"], [/pr[eé]stamo/i, "🤝"], [/placas|tenencia|carro|auto|bater/i, "🚗"],
+  [/ropa|pantal/i, "👕"], [/croqueta|perro|mascota/i, "🐶"], [/cigarr/i, "🚬"], [/mami|mam[aá]|bernie|marlo|sandy|sergio|t[ií]a/i, "👤"]];
+const iconoCat = (c, lista) => (lista.find(([n]) => n.toLowerCase() === String(c).toLowerCase()) || [, (PALABRAS_CAT.find(([r]) => r.test(c)) || GIROS.find(([r]) => r.test(c)) || [, "📌"])[1]])[1];
+// Categorías de Sandra: se guardan y ella las crea, edita o borra con el menú ⋮ (Sandra, 27 nov 2026).
+// La primera vez se arman con las más usadas de su historial y luego las fijas.
+function categorias(tipo) {
+  if (tipo === "prestamo") return (E.prestamos || []).filter(x => saldoPrestamo(x) > 0).map(x => [x.persona, "🤝"]).filter((v, i, arr) => arr.findIndex(y => y[0] === v[0]) === i);
+  E.categorias = E.categorias || {};
+  if (!Array.isArray(E.categorias[tipo])) E.categorias[tipo] = categoriasSugeridas(tipo);
+  return E.categorias[tipo];
+}
+function categoriasSugeridas(tipo) {
+  const base = tipo === "gasto" ? CAT_GASTO : CAT_PERSONAL;
+  const lista = tipo === "gasto" ? E.gastos.map(g => g.categoria) : (E.gastosPersonales || []).map(g => g.concepto);
+  const c = {}; lista.filter(Boolean).forEach(x => (c[x] = (c[x] || 0) + 1));
+  const top = Object.keys(c).sort((a, b) => c[b] - c[a]).slice(0, 8).map(n => [n, iconoCat(n, base)]);
+  return [...top, ...base.filter(([n]) => !top.some(([t]) => t.toLowerCase() === n.toLowerCase()))].slice(0, 12);
+}
+const rapido = { tipo: "gasto", cat: "", plaza: "" };
+function movimiento(tipo, pre) {
+  catDesde = "captura";
+  rapido.tipo = tipo || rapido.tipo; rapido.cat = pre || "";
+  const t = rapido.tipo, cats = categorias(t);
+  const quien = t === "prestamo" ? "deuda" : "categoría";
+  hoja(`<div class="rap-top"><div class="seg rap-tabs" role="tablist">${[["gasto", "Gasto"], ["personal", "Personal"], ["prestamo", "Préstamo"]].map(([k, n]) => `<button type="button" class="${k === t ? "on" : ""}" onclick="movimiento('${k}')">${n}</button>`).join("")}</div>
+    <button type="button" class="menu3-btn" aria-label="Opciones: crear, editar o borrar ${quien}" aria-expanded="false" aria-controls="menu3" onclick="const m=$('#menu3');m.hidden=!m.hidden;this.setAttribute('aria-expanded',!m.hidden)">⋮</button></div>
+    <div id="menu3" class="menu3-lista" hidden>
+      <button type="button" onclick="formCategoria(-1)">＋ Crear ${quien}</button>
+      <button type="button" onclick="listaCategorias('editar')">✏️ Editar ${quien === "deuda" ? "deudas" : "categorías"}</button>
+      <button type="button" onclick="listaCategorias('borrar')">🗑️ Borrar ${quien === "deuda" ? "deudas" : "categorías"}</button></div>
+    <form id="fr2" class="rapido">
+      <input id="rmonto" class="rap-monto" name="monto" type="text" inputmode="decimal" placeholder="$0" autocomplete="off" aria-label="Monto" required>
+      <div class="sub">${t === "prestamo" ? "¿A quién le pagas?" : "Categoría"}</div>
+      <div class="rap-cats">${cats.map(([n, e]) => `<button type="button" class="rap-cat${n === rapido.cat ? " on" : ""}" data-c="${esc(n)}"><span>${e}</span>${esc(n)}</button>`).join("")}
+        ${!cats.length ? `<p class="sub rap-otro" style="font-weight:400">${t === "prestamo" ? "No tienes deudas registradas." : "No hay categorías."} Toca ⋮ › Crear.</p>` : ""}</div>
+      ${t === "prestamo" ? `<div class="dato"><span>Después de este pago debes</span><b class="rojo" id="rdebe">—</b></div>` : ""}
+      ${t === "gasto" ? `<label>Plaza<select name="plaza">${E.plazas.map(p => `<option value="${p.id}" ${p.id === rapido.plaza ? "selected" : ""}>${esc(p.nombre)}</option>`).join("")}</select></label>` : ""}
+      <label>Nota<input name="nota" placeholder="Escribe una nota (opcional)"></label>
+      <label>Fecha<input name="fecha" type="date" value="${hoyISO()}"></label>
+      <button class="btn">Guardar</button></form>`, { gasto: "Nuevo gasto", personal: "Nuevo gasto personal", prestamo: "Pago de préstamo" }[t]);
+  const deuda = () => (E.prestamos || []).find(x => x.persona === rapido.cat && saldoPrestamo(x) > 0);
+  const pinta = () => { const r = $("#rdebe"), x = deuda(); if (r) r.textContent = x ? pesos(Math.max(0, saldoPrestamo(x) - (Number($("#rmonto").value.replace(/[^\d.]/g, "")) || 0))) : "—"; };
+  document.querySelectorAll(".rap-cat").forEach(b => (b.onclick = () => { rapido.cat = b.dataset.c; document.querySelectorAll(".rap-cat").forEach(x => x.classList.toggle("on", x === b)); pinta(); }));
+  $("#rmonto").oninput = pinta; pinta();
+  setTimeout(() => $("#rmonto") && $("#rmonto").focus(), 60);
+  $("#fr2").onsubmit = async ev => {
+    ev.preventDefault();
+    const d = Object.fromEntries(new FormData(ev.target)), monto = Number(String(d.monto).replace(/[^\d.]/g, "")) || 0;
+    const cat = rapido.cat;
+    if (!monto) return alert("Pon el monto.");
+    if (!cat) return alert(t === "prestamo" ? "Elige a quién le pagas." : "Elige la categoría.");
+    if (t === "gasto") { rapido.plaza = d.plaza; E.gastos.push({ id: "G" + uid(), concepto: cat + (d.nota ? " · " + d.nota : ""), categoria: cat, plazaId: d.plaza, monto, vence: "", fecha: d.fecha, pagado: true }); }
+    else if (t === "personal") E.gastosPersonales.push({ id: "P" + uid(), mes: d.fecha.slice(0, 7), concepto: cat, monto, nota: d.nota || "" });
+    else { const x = deuda(); if (!x) return alert("No encontré esa deuda."); (x.abonos = x.abonos || []).push({ monto, fecha: d.fecha, nota: d.nota || "" }); }
+    await guardar(); cerrarHoja(); render();
+  };
+}
+
+// Dibujos para elegir al crear o editar una categoría.
+const DIBUJOS = ["💼", "🏠", "💵", "🛒", "💳", "👤", "👩", "👨", "👶", "👵", "💊", "🩺", "⛽", "🚗", "🚕", "🎒", "📚", "🍽️", "🍔", "☕", "🍺", "💡", "💧", "📱", "🔌", "👕", "💇", "🐶", "🐱", "🎁", "✈️", "🎬", "🏋️", "🏛️", "🧾", "🧹", "🔧", "🧱", "📦", "🤝", "📌"];
+const nombreTipo = t => ({ gasto: "Gasto", personal: "Personal", prestamo: "Préstamo" }[t]);
+// Desde dónde se abrió: la captura rápida o la pantalla Más › Categorías.
+let catDesde = "captura";
+function despuesCat(t, elegida) { if (catDesde === "pantalla") { cerrarHoja(); render(); } else movimiento(t, elegida); }
+function vCategorias(arg) {
+  const t = arg === "personal" ? "personal" : "gasto", lista = categorias(t);
+  rapido.tipo = t; catDesde = "pantalla";
+  pantalla("Categorías", "Crea, edita o borra las tuyas", `
+    <div class="seg rap-tabs">${[["gasto", "Gasto"], ["personal", "Personal"]].map(([k, n]) => `<a class="${k === t ? "on" : ""}" href="#/categorias/${k}">${n}</a>`).join("")}</div>
+    <button class="btn" onclick="rapido.tipo='${t}';catDesde='pantalla';formCategoria(-1)">${ic("mas")}Crear categoría</button>
+    <div class="card">${lista.map(([n, e], i) => `<div class="fila"><span class="giro-ic" aria-hidden="true">${e}</span><div><b>${esc(n)}</b></div>
+      <button class="ic-btn" onclick="rapido.tipo='${t}';catDesde='pantalla';formCategoria(${i})" aria-label="Editar ${esc(n)}">✏️</button>
+      <button class="ic-btn" onclick="rapido.tipo='${t}';catDesde='pantalla';borrarCategoria(${i})" aria-label="Borrar ${esc(n)}">🗑️</button></div>`).join("") || '<div class="vacio">Sin categorías</div>'}</div>
+    <p class="sub" style="font-weight:400">También desde Inicio: Gasto o Personal › ⋮. Las deudas se manejan en Más › Préstamos.</p>`, "#/mas");
+}
+function listaCategorias(modo) {
+  const t = rapido.tipo, deudas = t === "prestamo";
+  const filas = deudas ? (E.prestamos || []).map((x, i) => [i, x.persona, "🤝", `debes ${pesos(saldoPrestamo(x))}`]) : categorias(t).map(([n, e], i) => [i, n, e, ""]);
+  hoja(`<p class="sub" style="font-weight:400">${modo === "editar" ? "Toca la que quieras cambiar." : "Toca la que quieras borrar. Lo que ya registraste no se borra."}</p>
+    <div class="card">${filas.length ? filas.map(([i, n, e, x]) => `<button type="button" class="fila cat-fila" onclick="${modo === "editar" ? `formCategoria(${i})` : `borrarCategoria(${i})`}"><span class="giro-ic" aria-hidden="true">${e}</span><div><b>${esc(n)}</b>${x ? `<small>${x}</small>` : ""}</div><span class="${modo === "borrar" ? "rojo" : ""}">${modo === "editar" ? "✏️" : "🗑️"}</span></button>`).join("") : '<div class="vacio">No hay nada todavía</div>'}</div>
+    <button class="btn sec" onclick="formCategoria(-1)">＋ Crear ${deudas ? "deuda" : "categoría"}</button>
+    <button class="btn sec" onclick="despuesCat('${t}')">Volver</button>`, `${modo === "editar" ? "Editar" : "Borrar"} ${deudas ? "deudas" : "categorías"} · ${nombreTipo(t)}`);
+}
+function formCategoria(i) {
+  const t = rapido.tipo, deudas = t === "prestamo";
+  if (deudas) {
+    const x = (E.prestamos || [])[i] || { persona: "", monto: "", fecha: hoyISO(), nota: "" };
+    hoja(`<form id="fcat"><label>¿Quién te prestó?<input name="persona" value="${esc(x.persona)}" required></label>
+      <label>Cuánto le debes en total<input name="monto" type="text" inputmode="decimal" value="${esc(x.monto)}" required></label>
+      <label>Fecha<input name="fecha" type="date" value="${esc(x.fecha)}"></label><label>Nota<input name="nota" value="${esc(x.nota)}"></label>
+      <button class="btn">Guardar</button><button type="button" class="btn sec" onclick="despuesCat('prestamo')">Volver</button></form>`, i < 0 ? "Nueva deuda" : "Editar deuda");
+    $("#fcat").onsubmit = async ev => {
+      ev.preventDefault();
+      const d = Object.fromEntries(new FormData(ev.target)), monto = Number(String(d.monto).replace(/[^\d.]/g, "")) || 0;
+      if (i < 0) (E.prestamos = E.prestamos || []).push({ id: "R" + uid(), persona: d.persona.trim(), monto, fecha: d.fecha, nota: d.nota, abonos: [] });
+      else Object.assign(E.prestamos[i], { persona: d.persona.trim(), monto, fecha: d.fecha, nota: d.nota });
+      await guardar(); despuesCat("prestamo", d.persona.trim());
+    };
+    return;
+  }
+  const lista = categorias(t), [viejo, dib] = lista[i] || ["", "📌"];
+  let elegido = dib;
+  hoja(`<form id="fcat"><label>Nombre<input name="nombre" value="${esc(viejo)}" placeholder="Ej. Súper" required></label>
+    <div class="sub">Dibujo: elige uno o pon el que quieras</div>
+    <div class="rap-propio"><span class="giro-ic" id="vistaDib" aria-hidden="true">${dib}</span><label>Tu propio dibujo (toca y elige un emoji del teclado)<input name="emoji" id="emojiPropio" value="${DIBUJOS.includes(dib) ? "" : esc(dib)}" placeholder="😀" autocomplete="off"></label></div>
+    <div class="rap-emojis">${DIBUJOS.map(e => `<button type="button" class="rap-emo${e === dib ? " on" : ""}" data-e="${e}" aria-label="Dibujo ${e}">${e}</button>`).join("")}</div>
+    ${i >= 0 ? `<p class="sub" style="font-weight:400">Si le cambias el nombre, también se cambia en lo que ya registraste.</p>` : ""}
+    <button class="btn">Guardar</button><button type="button" class="btn sec" onclick="despuesCat('${t}')">Volver</button></form>`, (i < 0 ? "Nueva categoría · " : "Editar · ") + nombreTipo(t));
+  const ver = e => { $("#vistaDib").textContent = e; };
+  document.querySelectorAll(".rap-emo").forEach(b => (b.onclick = () => { elegido = b.dataset.e; $("#emojiPropio").value = ""; ver(elegido); document.querySelectorAll(".rap-emo").forEach(x => x.classList.toggle("on", x === b)); }));
+  $("#emojiPropio").oninput = ev => { const e = primerDibujo(ev.target.value); if (e) { elegido = e; ver(e); document.querySelectorAll(".rap-emo").forEach(x => x.classList.toggle("on", x.dataset.e === e)); } };
+  $("#fcat").onsubmit = async ev => {
+    ev.preventDefault();
+    const nuevo = new FormData(ev.target).get("nombre").trim();
+    if (!nuevo) return;
+    if (lista.some(([n], k) => k !== i && n.toLowerCase() === nuevo.toLowerCase())) return alert("Ya existe una categoría con ese nombre.");
+    if (i < 0) lista.push([nuevo, elegido]);
+    else {
+      lista[i] = [nuevo, elegido];
+      if (nuevo !== viejo) { // lo ya registrado sigue a la categoría
+        if (t === "personal") for (const g of E.gastosPersonales) if (g.concepto === viejo) g.concepto = nuevo;
+        if (t === "gasto") for (const g of E.gastos) if (g.categoria === viejo) { g.categoria = nuevo; if (g.concepto === viejo || g.concepto.startsWith(viejo + " · ")) g.concepto = nuevo + g.concepto.slice(viejo.length); }
+      }
+    }
+    await guardar(); despuesCat(t, nuevo);
+  };
+}
+// El primer dibujo (emoji) de lo que escribió; si escribió letras, no cuenta.
+function primerDibujo(txt) {
+  const t = String(txt || "").trim(); if (!t) return "";
+  const g = window.Intl && Intl.Segmenter ? [...new Intl.Segmenter("es", { granularity: "grapheme" }).segment(t)].map(x => x.segment)[0] : [...t][0];
+  return /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(g) ? g : "";
+}
+async function borrarCategoria(i) {
+  const t = rapido.tipo;
+  if (t === "prestamo") {
+    const x = E.prestamos[i];
+    if (!x || !confirm(`¿Borrar la deuda con ${x.persona} y sus pagos?`)) return;
+    E.prestamos.splice(i, 1);
+  } else {
+    const lista = categorias(t), [n] = lista[i] || [];
+    if (!n || !confirm(`¿Borrar «${n}»? Lo que ya registraste con esta categoría no se borra.`)) return;
+    lista.splice(i, 1);
+  }
+  await guardar();
+  if (catDesde === "pantalla") render(); else listaCategorias("borrar");
+}
+
+/* ===== Préstamos: dinero que Sandra DEBE y los pagos que hace (Sergio, 27 nov 2026) ===== */
+const pagadoPrestamo = x => (x.abonos || []).reduce((t, a) => t + Number(a.monto || 0), 0);
+const saldoPrestamo = x => Math.max(0, Number(x.monto || 0) - pagadoPrestamo(x));
 function vPrestamos() {
-  const ps = E.prestamos || [], total = ps.reduce((s, x) => s + saldoPrestamo(x), 0);
-  pantalla("Préstamos", "Lo que te deben", `
-    <div class="kpi"><span>Por cobrar</span><b>${pesos(total)}</b></div>
-    <button class="btn" onclick="editarPrestamo('')">${ic("mas")}Nuevo préstamo</button>
-    <div class="card">${ps.length ? ps.map(x => `<div class="fila" onclick="verPrestamo('${x.id}')"><div><b>${esc(x.persona)}</b><small>${fechaBonita(x.fecha)} · prestado ${pesos(x.monto)}${x.nota ? " · " + esc(x.nota) : ""}</small></div><span>${saldoPrestamo(x) > 0 ? `<b class="rojo">${pesos(saldoPrestamo(x))}</b>` : chip(["Pagado", "v"])}</span></div>`).join("") : '<div class="vacio">Sin préstamos</div>'}</div>`, "#/mas");
+  const ps = E.prestamos || [], total = ps.reduce((t, x) => t + saldoPrestamo(x), 0);
+  pantalla("Préstamos", "Lo que debes", `
+    <div class="kpi"><span>Debes en total</span><b class="${total ? "rojo" : ""}">${pesos(total)}</b></div>
+    <div class="dos"><button class="btn" onclick="movimiento('prestamo')">${ic("pago")}Pagar</button><button class="btn sec" onclick="editarPrestamo('')">${ic("mas")}Nueva deuda</button></div>
+    <div class="card">${ps.length ? ps.map(x => `<div class="fila" onclick="verPrestamo('${x.id}')">${`<span class="giro-ic" aria-hidden="true">🤝</span>`}<div><b>${esc(x.persona)}</b><small>Te prestó ${pesos(x.monto)} · pagado ${pesos(pagadoPrestamo(x))}${x.nota ? " · " + esc(x.nota) : ""}</small></div><span>${saldoPrestamo(x) > 0 ? `<b class="rojo">${pesos(saldoPrestamo(x))}</b>` : chip(["Pagado", "v"])}</span></div>`).join("") : '<div class="vacio">Sin préstamos</div>'}</div>`, "#/mas");
 }
 function editarPrestamo(id) {
   E.prestamos = E.prestamos || [];
   const x = E.prestamos.find(p => p.id === id) || { id: "R" + uid(), persona: "", monto: "", fecha: hoyISO(), nota: "", abonos: [], nuevo: true };
-  formulario(x.nuevo ? "Nuevo préstamo" : "Préstamo", [["persona", "¿A quién?"], ["monto", "Monto", "number"], ["fecha", "Fecha", "date"], ["nota", "Nota"]], x, d => {
+  formulario(x.nuevo ? "Nueva deuda" : "Préstamo", [["persona", "¿Quién te prestó?"], ["monto", "Cuánto debes", "number"], ["fecha", "Fecha", "date"], ["nota", "Nota"]], x, d => {
     d.monto = Number(d.monto) || 0; Object.assign(x, d);
     if (x.nuevo) { delete x.nuevo; E.prestamos.push(x); }
   });
 }
 function verPrestamo(id) {
   const x = E.prestamos.find(p => p.id === id);
-  hoja(`<div class="dato"><span>Prestado</span>${pesos(x.monto)} · ${fechaBonita(x.fecha)}</div>
-    ${(x.abonos || []).map(a => `<div class="dato"><span>Abono ${fechaBonita(a.fecha)}</span>${pesos(a.monto)}</div>`).join("")}
-    <div class="dato"><span>Falta</span><b>${pesos(saldoPrestamo(x))}</b></div>
-    <button class="btn" onclick="abonarPrestamo('${x.id}')">${ic("pago")}Registrar abono</button>
+  hoja(`<div class="dato"><span>Te prestó</span>${pesos(x.monto)} · ${fechaBonita(x.fecha)}</div>
+    ${(x.abonos || []).map(a => `<div class="dato"><span>Pagaste ${fechaBonita(a.fecha)}${a.nota ? " · " + esc(a.nota) : ""}</span>${pesos(a.monto)}</div>`).join("")}
+    <div class="dato"><span>Aún debes</span><b class="rojo">${pesos(saldoPrestamo(x))}</b></div>
+    <button class="btn" onclick="rapido.cat='${esc(x.persona)}';movimiento('prestamo','${esc(x.persona)}')">${ic("pago")}Registrar pago</button>
     <button class="btn sec" onclick="editarPrestamo('${x.id}')">Editar</button>
     <button class="btn sec" onclick="borrarPrestamo('${x.id}')">Borrar</button>`, x.persona);
 }
-function abonarPrestamo(id) {
-  const x = E.prestamos.find(p => p.id === id);
-  formulario("Abono de " + x.persona, [["monto", "Monto", "number"], ["fecha", "Fecha", "date"]], { monto: saldoPrestamo(x), fecha: hoyISO() }, d => { (x.abonos = x.abonos || []).push({ monto: Number(d.monto) || 0, fecha: d.fecha }); });
-}
 async function borrarPrestamo(id) {
-  if (!confirm("¿Borrar este préstamo y sus abonos?")) return;
+  if (!confirm("¿Borrar este préstamo y sus pagos?")) return;
   E.prestamos = E.prestamos.filter(p => p.id !== id); await guardar(); cerrarHoja(); render();
 }
 
@@ -1731,7 +1991,8 @@ function vMas() {
   pantalla("Más", "", `<div class="card menu">
     <a class="fila" href="#/avisos"><div>${ic("alerta")}Avisos<small>Contratos por vencer y cosas que no cuadran</small></div>${ic("flecha")}</a>
     <a class="fila" href="#/gastos"><div>${ic("gasto")}Gastos de los locales<small>Predial, agua, mantenimiento</small></div>${ic("flecha")}</a>
-    <a class="fila" href="#/prestamos"><div>${ic("pago")}Préstamos<small>Lo que te deben y sus abonos</small></div>${ic("flecha")}</a>
+    <a class="fila" href="#/prestamos"><div>${ic("pago")}Préstamos<small>Lo que debes y lo que pagas</small></div>${ic("flecha")}</a>
+    <a class="fila" href="#/categorias/gasto"><div>${ic("ajustes")}Categorías<small>Crea, edita o borra las de gastos y personales</small></div>${ic("flecha")}</a>
     <a class="fila" href="#/personales"><div>${ic("gasto")}Gastos personales<small>Aparte de los locales</small></div>${ic("flecha")}</a>
     <a class="fila" href="#/reporte"><div>${ic("gasto")}Reporte para el contador<small>Ingresos, gastos y ganancia</small></div>${ic("flecha")}</a>
     <a class="fila" href="#/cierre"><div>${ic("pdf")}Cierre de mes<small>Ingresos, gastos y cuentas del mes</small></div>${ic("flecha")}</a>
@@ -1966,7 +2227,7 @@ function vDrive() {
 let filtroCal = "todas";
 // Contrato que cubre un mes (de la primera renta a su último mes).
 function contratoDeMes(l, m) {
-  return E.contratos.find(c => c.localId === l.id && m >= (c.cobrarDesde || c.inicio.slice(0, 7)) && m <= finC(c).slice(0, 7));
+  return E.contratos.find(c => c.localId === l.id && cubreMes(c, m));
 }
 // Filtro del calendario por estado: tocar «Pagó», «Debe», etc. deja solo esos; tocarlo otra vez los muestra todos.
 let filtroEstadoCal = "";
@@ -2009,7 +2270,7 @@ function vCalendario(arg) {
     return `<tr class="grupo"><th colspan="${meses.length + 1}"><span>${esc(p.nombre)}</span></th></tr>` + visibles.map(l => {
       const c = contratoActivo(l.id);
       const sub = c ? c.inquilino.nombre : estadoLocal(l)[0];
-      return `<tr><th><a href="#/local/${l.id}"><b>${l.estado === "rentado" ? giroIcono(l.giro) : ""}${esc(l.numero)}</b><small>${esc(sub)}</small></a></th>${meses.map(m => celda(l, m)).join("")}</tr>`;
+      return `<tr><th><a href="#/local/${l.id}"><b>${l.estado === "rentado" ? giroIcono(l.giro, l) : ""}${esc(l.numero)}</b><small>${esc(sub)}</small></a></th>${meses.map(m => celda(l, m)).join("")}</tr>`;
     }).join("");
   }).join("");
   const mesNombre = m => MESES[Number(m.slice(5)) - 1].slice(0, 3) + " " + m.slice(2, 4);
@@ -2135,10 +2396,10 @@ function render() {
     inicio: vInicio, locales: () => vLocales(false), vacios: () => vLocales(true), local: () => vLocal(arg),
     pagos: () => vPagos(arg), rentar: () => vRentar(arg, q.has("existente")), gastos: vGastos, reporte: () => vReporte(arg),
     banco: vBanco, respaldo: vRespaldo, drive: vDrive, calendario: () => vCalendario(arg), cierre: () => vCierre(arg), mas: vMas, ajustes: vAjustes, plazas: vPlazas,
-    avisos: vAvisos, personales: () => vPersonales(arg), prestamos: vPrestamos,
+    avisos: vAvisos, personales: () => vPersonales(arg), prestamos: vPrestamos, categorias: () => vCategorias(arg), recordatorios: () => vRecordatorios(arg),
   };
   (vistas[ruta] || vInicio)();
-  const tab = { local: "locales", vacios: "inicio", rentar: "locales", gastos: "mas", reporte: "mas", banco: "mas", respaldo: "mas", drive: "mas", calendario: "pagos", cierre: "mas", ajustes: "mas", plazas: "mas", avisos: "inicio", personales: "mas", prestamos: "mas" }[ruta] || ruta || "inicio";
+  const tab = { local: "locales", vacios: "inicio", rentar: "locales", gastos: "mas", reporte: "mas", banco: "mas", respaldo: "mas", drive: "mas", calendario: "pagos", cierre: "mas", ajustes: "mas", plazas: "mas", avisos: "inicio", personales: "mas", prestamos: "mas", categorias: "mas", recordatorios: "pagos" }[ruta] || ruta || "inicio";
   pintarCampana();
   document.querySelectorAll("nav a").forEach(a => a.classList.toggle("on", a.dataset.t === tab));
 }

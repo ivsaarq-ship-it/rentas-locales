@@ -60,8 +60,7 @@ const DOCS_EXPEDIENTE = [
   { id: "compInq", nombre: "Comprobante de domicilio del inquilino", foto: true, fecha: true },
   { id: "ineFia", nombre: "INE del fiador", foto: true, vigencia: true },
   { id: "compFia", nombre: "Comprobante de domicilio del fiador", foto: true, fecha: true },
-  { id: "pagRenta", nombre: "Pagaré por un mes de renta", foto: true },
-  { id: "pagDep", nombre: "Pagaré por un mes de depósito", foto: true },
+  { id: "pagRenta", nombre: "Pagarés firmados (11)", foto: true },
   { id: "contrato", nombre: "Contrato firmado", foto: true },
 ];
 
@@ -82,7 +81,10 @@ const AJUSTES_INICIALES = {
   inflacion: 0,
   recargoPct: 0,
   sinRecargo: true,
-  interesPagare: "10",
+  cobroDic26: true,
+  pagares11: true,
+  interes5: true,
+  interesPagare: "5",
   mesesContrato: 12,
   docsLicencia: DOCS_LICENCIA_TEXTO,
 };
