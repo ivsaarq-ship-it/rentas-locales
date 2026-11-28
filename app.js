@@ -3117,7 +3117,7 @@ function escuchar() {
       <p class="voz-estado" id="vozEstado">${SR ? "Toca el micrófono y dime qué pasó." : "Escribe aquí o usa el micrófono de tu teclado."}</p>
       <form id="fvoz"><label>Lo que dijiste<input id="vozIn" placeholder="Ej. Gasto de 350 de gasolina" autocomplete="off"></label><button class="btn">Acomodar</button></form>
       <p class="sub" style="font-weight:400">Puedes decir: ${VOZ_EJEMPLOS.map(x => "«" + x + "»").join(", ")}.</p></div>`, "Dime qué registrar");
-  $("#fvoz").onsubmit = ev => { ev.preventDefault(); const t = $("#vozIn").value.trim(); if (t) aplicarVoz(t); };
+  $("#fvoz").onsubmit = ev => { ev.preventDefault(); const t = $("#vozIn").value.trim(); if (t) aplicarVoz(t); else { $("#vozEstado").textContent = "Escribe o di qué registrar."; $("#vozIn").focus(); } };
   $("#vozMic").onclick = oir;
   if (SR) oir(); else $("#vozIn").focus();
 }
