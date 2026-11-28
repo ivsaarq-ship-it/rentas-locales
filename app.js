@@ -62,6 +62,7 @@ function estadoInicial() {
     ultimoRespaldo: "",
     cierres: {},
     gastosPersonales: [], avisos: [], historico: {},
+    deudaSandy: [], entregas: {}, obligaciones: [],
   };
 }
 
@@ -83,6 +84,11 @@ function migrar(e) {
   if (!e.recordados) e.recordados = {};
   if (!Array.isArray(e.misEmojis)) e.misEmojis = [];
   if (!e.alertasHechas) e.alertasHechas = {};
+  // v23 (28 nov 2026): Deuda Sandy, entregas del reporte, trámites de los inmuebles y datos que se piden en cada inmueble.
+  if (!Array.isArray(e.deudaSandy)) e.deudaSandy = [];
+  if (!e.entregas) e.entregas = {};
+  if (!Array.isArray(e.obligaciones)) e.obligaciones = [];
+  if (!Array.isArray(e.camposActivo)) e.camposActivo = structuredClone(CAMPOS_ACTIVO_BASE);
   // Sergio, 27 nov 2026: «en diciembre … empieza a cobrarle a todos los inquilinos». Lo de antes quedó en el Excel.
   if (!a.cobroDic26) {
     for (const c of e.contratos) {
@@ -289,11 +295,11 @@ function alertasTodas() {
   A.push(...EXP);
   { const d = new Date().getDate(), m = mesParaRecordar(), pr = (d >= 25 || d <= 10) ? porRecordar(m) : [];
     if (pr.length) A.unshift(["a", `Manda el recordatorio de renta de ${MESES[Number(m.slice(5)) - 1]}`, `${pr.length} ${pr.length === 1 ? "inquilino" : "inquilinos"} · un toque por cada uno`, "#/recordatorios/" + m]); }
-  for (const g of E.gastos) {
-    if (g.pagado || !g.vence) continue;
-    const d = diasEntre(hoy, g.vence);
-    if (d < 0) A.push(["r", "Gasto vencido · " + pesos(g.monto), `${g.concepto} · ${plaza(g.plazaId).nombre}`, "#/gastos"]);
-    else if (d <= 15) A.push(["a", `Gasto vence en ${d} días · ${pesos(g.monto)}`, `${g.concepto} · ${plaza(g.plazaId).nombre}`, "#/gastos"]);
+  // Vencimientos (trámites de los inmuebles y gastos por pagar), escalonados a 60, 30, 15 y 7 días; van juntos en su grupo.
+  for (const v of vencimientos()) {
+    const gasto = v.tipo === "gasto";
+    const tit = gasto ? (v.dias < 0 ? "Gasto vencido" : "Gasto vence " + ETAPA_TXT[v.etapa]) + (v.monto ? " · " + pesos(v.monto) : "") : `${v.nombre} ${v.dias < 0 ? "vencido" : "vence " + ETAPA_TXT[v.etapa]}`;
+    A.push([v.dias <= 7 ? "r" : "a", tit, [gasto ? v.nombre : "", v.lugar, `${v.dias < 0 ? "venció" : "vence"} ${fechaBonita(v.vence)}`, !gasto && v.monto ? pesos(v.monto) : ""].filter(Boolean).join(" · "), v.ir, null, "venc", { tipo: v.tipo, id: v.id }]);
   }
   for (const r of E.reparaciones) if (r.estado !== "Terminada") A.push(["a", "Reparación pendiente", `${r.titulo} · ${nombreLocal(local(r.localId))}`, "#/local/" + r.localId]);
   // Drive: avisar solo si hay cambios sin subir, o si pasó una semana (por si hubo cambios en otro aparato).
@@ -352,9 +358,11 @@ function filaAlerta(x, i) {
 function listaAlertas(rows) {
   ALERTAS_MOSTRADAS = rows;
   const todas = rows.map((x, i) => [x, i]);
-  const exp = todas.filter(([x]) => x[1] === "Expediente incompleto"), resto = todas.filter(([x]) => x[1] !== "Expediente incompleto");
+  const exp = todas.filter(([x]) => x[1] === "Expediente incompleto"), venc = todas.filter(([x]) => x[5] === "venc");
+  const resto = todas.filter(([x]) => x[1] !== "Expediente incompleto" && x[5] !== "venc");
   const ocultas = alertasOcultas().length;
   return `${resto.map(([x, i]) => filaAlerta(x, i)).join("")}
+    ${venc.length ? `<details class="grupo-al venc"${venc.some(([x]) => x[0] === "r") ? " open" : ""}><summary>Vencimientos <span class="globo">${venc.length}</span></summary>${venc.map(([x, i]) => filaAlerta(x, i)).join("")}<a class="btn sec chico" href="#/vencimientos">Ver por etapas</a></details>` : ""}
     ${exp.length ? `<details class="grupo-al"><summary>Expedientes incompletos (${exp.length})</summary>${exp.map(([x, i]) => filaAlerta(x, i)).join("")}</details>` : ""}
     ${rows.length ? "" : '<div class="card vacio">Todo en orden</div>'}
     ${ocultas ? `<button class="btn sec chico" onclick="verOcultas()">Ocultas (${ocultas})</button>` : ""}`;
@@ -367,7 +375,8 @@ function vAvisos() {
 function menuAlerta(i) {
   const x = ALERTAS_MOSTRADAS[i]; if (!x) return;
   hoja(`<p class="sub" style="font-weight:400">${esc(x[1])} · ${esc(x[2])}</p>
-    <button class="btn" onclick="ocultarAlerta(${i},'hecha')">✓ Marcar como hecha</button>
+    ${x[6] ? `<button class="btn" onclick="pagarVencimiento(${i})">💵 Ya lo pagué</button>` : ""}
+    <button class="btn${x[6] ? " sec" : ""}" onclick="ocultarAlerta(${i},'hecha')">✓ Marcar como hecha</button>
     <button class="btn peligro" onclick="ocultarAlerta(${i},'borrada')">🗑️ Borrar este aviso</button>
     <button class="btn sec" onclick="cerrarHoja()">Cancelar</button>`, "Aviso");
 }
@@ -394,6 +403,7 @@ function iconoAlerta(t) {
   if (/respaldo|drive/i.test(t)) return "respaldo";
   if (/reparaci/i.test(t)) return "reparar";
   if (/gasto/i.test(t)) return "gasto";
+  if (/vence|vencid/i.test(t)) return "cal";
   return "alerta";
 }
 const rentaSugerida = c => Math.round((Number(c.renta) || 0) * (1 + (Number(E.ajustes.inflacion) || 0) / 100));
@@ -526,6 +536,7 @@ async function quitarFoto(id) {
   if (!confirm("¿Borrar esta foto?")) return;
   const quita = arr => { const i = arr.indexOf(id); if (i >= 0) arr.splice(i, 1); };
   E.locales.forEach(l => { quita(l.fotosEntrega); quita(l.fotosRecepcion); quita(l.fotosLicencia || []); });
+  E.plazas.forEach(p => { quita(p.plano || []); quita(p.fotos || []); });
   quita(E.ajustes.inePropietaria || []);
   E.contratos.forEach(c => Object.values(c.docs || {}).forEach(d => quita(d.fotos || [])));
   E.pagos.forEach(p => { if (p.foto === id) p.foto = ""; });
@@ -924,6 +935,7 @@ function vLocal(id) {
     const debe = at.reduce((s, x) => s + x.saldo, 0);
     h += `<div class="card"><div class="persona"><span class="avatar">${esc(iniciales)}</span><div><b>${esc(c.inquilino.nombre)}</b><small><a href="tel:${esc(c.inquilino.tel)}">${esc(c.inquilino.tel)}</a>${c.fiador.nombre ? " · Fiador: " + esc(c.fiador.nombre) : ""}</small></div></div>
       <div class="cifras"><div><span>Renta</span><b>${pesos(c.renta)}</b></div><div><span>Paga el</span><b>día ${c.diaPago}</b></div><div><span>Debe</span><b class="${debe ? "rojo" : ""}">${pesos(debe)}</b></div></div>
+      ${(r => `<div class="dato"><span>Calificación<small>${esc(r.texto)}</small></span>${chip(r.k)}</div>`)(calificacion(c))}
       ${c.inquilino.correo ? `<div class="dato"><span>Correo</span>${esc(c.inquilino.correo)}</div>` : ""}
       ${c.inquilino.rfc ? `<div class="dato"><span>RFC</span>${esc(c.inquilino.rfc)} · ${esc(c.inquilino.tipo)}</div>` : ""}
       <div class="dato"><span>Contrato</span>${fechaBonita(c.inicio)} a ${fechaBonita(fin)}</div>
@@ -1510,7 +1522,7 @@ function editarLocal(id) {
   const l = local(id);
   formulario("Editar local", [
     ["numero", "Número de local"], ["nivel", "Nivel", "select", ["", "Planta baja", "1er nivel", "2do nivel", "3er nivel"]],
-    ["giro", "Giro"], ["estado", "Estado", "select", [["rentado", "Rentado"], ["vacio", "Vacío"], ["venta", "En venta/renta"], ["entrega", "Por entregar"]]], ["notas", "Notas", "textarea", 3], ["icono", "Dibujo", "dibujo"],
+    ["giro", "Giro"], ["alias", "Nombre en el reporte (ej. Chilaquiles)"], ["estado", "Estado", "select", [["rentado", "Rentado"], ["vacio", "Vacío"], ["venta", "En venta/renta"], ["entrega", "Por entregar"]]], ["notas", "Notas", "textarea", 3], ["icono", "Dibujo", "dibujo"],
   ], l, d => {
     recordarDibujo(d.icono);
     if (d.estado !== "rentado" && contratoActivo(id)) { alert("Primero termina el contrato del inquilino."); return false; }
@@ -1686,27 +1698,12 @@ function vGastos() {
   const gs = [...E.gastos].sort((a, b) => (a.pagado === b.pagado ? (b.vence || b.fecha || "").localeCompare(a.vence || a.fecha || "") : a.pagado ? 1 : -1));
   const delAño = E.gastos.filter(g => g.pagado && (g.fecha || "").startsWith(y)).reduce((s, g) => s + Number(g.monto || 0), 0)
     + E.reparaciones.filter(r => r.quienPaga !== "Inquilino" && (r.fecha || "").startsWith(y)).reduce((s, r) => s + Number(r.costo || 0), 0);
+  const cats = categorias("gasto");
   pantalla("Gastos", String(y), `
     <div class="kpi"><span>Gastado en ${y} (incluye reparaciones)</span><b>${pesos(delAño)}</b></div>
     <div class="dos"><button class="btn" onclick="movimiento('gasto')">${ic("mas")}Agregar gasto</button><a class="btn sec" href="#/categorias/gasto">${ic("ajustes")}Categorías</a></div>
-    <button class="btn sec chico" onclick="editarGasto('')">${ic("cal")}Gasto por pagar (con fecha límite)</button>
-    <div class="card">${gs.length ? gs.map(g => `<div class="fila" onclick="editarGasto('${g.id}')"><div>${esc(g.concepto)}<small>${esc(plaza(g.plazaId).nombre)} · ${g.pagado ? "pagado " + fechaBonita(g.fecha) : "vence " + fechaBonita(g.vence)}</small></div><span>${pesos(g.monto)} ${g.pagado ? "" : chip(["Por pagar", "a"])}</span></div>`).join("") : '<div class="vacio">Sin gastos. Agrega predial, agua, mantenimiento…</div>'}</div>`, "#/mas");
-}
-function editarGasto(gid) {
-  const g = E.gastos.find(x => x.id === gid) || { id: "G" + uid(), concepto: "", categoria: "Predial", plazaId: E.plazas[0].id, monto: "", vence: "", fecha: "", pagado: false, nuevo: true };
-  const v = { ...g, plaza: plaza(g.plazaId).nombre, pagadoTxt: g.pagado ? "Sí" : "No" };
-  const cats = categorias("gasto").map(([n]) => n);
-  if (g.categoria && !cats.includes(g.categoria)) cats.push(g.categoria);
-  formulario(g.nuevo ? "Nuevo gasto" : "Gasto", [["concepto", "Concepto"], ["categoria", "Categoría", "select", cats],
-    ["plaza", "Plaza", "select", E.plazas.map(p => p.nombre)], ["monto", "Monto", "number"], ["vence", "Fecha límite (para recordarte)", "date"],
-    ["pagadoTxt", "¿Ya se pagó?", "select", ["No", "Sí"]], ["fecha", "Fecha en que se pagó", "date"]], v, d => {
-    g.plazaId = E.plazas.find(p => p.nombre === d.plaza).id;
-    g.pagado = d.pagadoTxt === "Sí";
-    if (g.pagado && !d.fecha) d.fecha = hoyISO();
-    delete d.plaza; delete d.pagadoTxt;
-    Object.assign(g, d);
-    if (g.nuevo) { delete g.nuevo; E.gastos.push(g); }
-  });
+    <button class="btn sec chico" onclick="movimiento('gasto','',{porPagar:true})">${ic("cal")}Gasto por pagar (con fecha límite)</button>
+    <div class="card">${gs.length ? gs.map(g => `<div class="fila" onclick="movimiento('gasto','',{id:'${g.id}'})"><span class="giro-ic" aria-hidden="true">${dib(iconoCat(g.categoria || g.concepto, cats))}</span><div>${esc(g.concepto)}<small>${[plaza(g.plazaId).nombre, g.pagado ? "pagado " + fechaBonita(g.fecha) : "vence " + fechaBonita(g.vence)].filter(Boolean).map(esc).join(" · ")}</small></div><span class="fila-der">${pesos(g.monto)}${g.pagado ? "" : chip(["Por pagar", "a"])}</span></div>`).join("") : '<div class="vacio">Sin gastos. Agrega predial, agua, mantenimiento…</div>'}</div>`, "#/mas");
 }
 
 /* ===== Gastos personales (separados de los de los locales) ===== */
@@ -1715,25 +1712,19 @@ function vPersonales(arg) {
   const gs = E.gastosPersonales.filter(g => g.mes === mes);
   const total = gs.reduce((s, g) => s + Number(g.monto || 0), 0);
   const año = mes.slice(0, 4), delAño = E.gastosPersonales.filter(g => (g.mes || "").startsWith(año)).reduce((s, g) => s + Number(g.monto || 0), 0);
+  const cats = categorias("personal"), fechaNueva = mes === mesActual() ? hoyISO() : mes + "-01";
   pantalla("Gastos personales", nombreMes(mes), `
     <div class="mesnav"><a href="#/personales/${sumarMeses(mes, -1)}" aria-label="Mes anterior"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></a><b>${nombreMes(mes)}</b><a href="#/personales/${sumarMeses(mes, 1)}" aria-label="Mes siguiente">${ic("flecha")}</a></div>
     <div class="cifras"><div><span>Este mes</span><b>${pesos(total)}</b></div><div><span>En ${año}</span><b>${pesos(delAño)}</b></div></div>
-    <div class="dos"><button class="btn" onclick="editarPersonal('', '${mes}')">${ic("mas")}Agregar gasto personal</button><a class="btn sec" href="#/categorias/personal">${ic("ajustes")}Categorías</a></div>
-    <div class="card">${gs.length ? gs.map(g => `<div class="fila" onclick="editarPersonal('${g.id}')"><div>${esc(g.concepto)}${g.nota ? `<small>${esc(g.nota)}</small>` : ""}</div><span>${pesos(g.monto)}</span></div>`).join("") : '<div class="vacio">Sin gastos personales este mes</div>'}</div>
-    <p class="sub" style="font-weight:400">No se mezclan con los gastos de los locales. En el cierre de mes se restan de lo que queda por entregar.</p>`, "#/mas");
+    <div class="dos"><button class="btn" onclick="movimiento('personal','',{fecha:'${fechaNueva}'})">${ic("mas")}Agregar gasto personal</button><a class="btn sec" href="#/categorias/personal">${ic("ajustes")}Categorías</a></div>
+    <div class="card">${gs.length ? gs.map(g => `<div class="fila" onclick="movimiento('personal','',{id:'${g.id}'})"><span class="giro-ic" aria-hidden="true">${dib(iconoCat(g.concepto, cats))}</span><div>${esc(g.concepto)}${g.nota ? `<small>${esc(g.nota)}</small>` : ""}</div><span>${pesos(g.monto)}</span></div>`).join("") : '<div class="vacio">Sin gastos personales este mes</div>'}</div>
+    <p class="sub" style="font-weight:400">No se mezclan con los gastos de los locales ni entran al reporte. En el cierre de mes se restan de lo que queda por entregar.</p>`, "#/mas");
 }
-function editarPersonal(gid, mes) {
-  const g = E.gastosPersonales.find(x => x.id === gid) || { id: "P" + uid(), mes: mes || mesActual(), concepto: "", monto: "", nota: "", nuevo: true };
-  formulario(g.nuevo ? "Nuevo gasto personal" : "Gasto personal", [["concepto", "Concepto"], ["monto", "Monto", "number"], ["mes", "Mes", "month"], ["nota", "Nota"]], g, d => {
-    d.monto = Number(d.monto) || 0;
-    Object.assign(g, d);
-    if (g.nuevo) { delete g.nuevo; E.gastosPersonales.push(g); }
-  });
-  if (!g.nuevo) document.getElementById("hoja-cuerpo").insertAdjacentHTML("beforeend", `<button class="btn sec" onclick="borrarPersonal('${g.id}')">Borrar este gasto</button>`);
-}
-async function borrarPersonal(gid) {
-  if (!confirm("¿Borrar este gasto personal?")) return;
-  E.gastosPersonales = E.gastosPersonales.filter(x => x.id !== gid);
+// Borra un gasto o un gasto personal desde su captura.
+async function borrarRapido(t, id) {
+  if (!confirm(t === "personal" ? "¿Borrar este gasto personal?" : "¿Borrar este gasto?")) return;
+  if (t === "personal") E.gastosPersonales = E.gastosPersonales.filter(x => x.id !== id);
+  else E.gastos = E.gastos.filter(x => x.id !== id);
   await guardar(); cerrarHoja(); render();
 }
 
@@ -1748,7 +1739,7 @@ const iconoCat = (c, lista) => (lista.find(([n]) => n.toLowerCase() === String(c
 // Categorías de Sandra: se guardan y ella las crea, edita o borra con el menú ⋮ (Sandra, 27 nov 2026).
 // La primera vez se arman con las más usadas de su historial y luego las fijas.
 function categorias(tipo) {
-  if (tipo === "prestamo") return (E.prestamos || []).filter(x => saldoPrestamo(x) > 0).map(x => [x.persona, "🤝"]).filter((v, i, arr) => arr.findIndex(y => y[0] === v[0]) === i);
+  if (tipo === "prestamo") return (E.prestamos || []).filter(x => saldoPrestamo(x) > 0).map(x => [x.persona, x.icono || "🤝"]).filter((v, i, arr) => arr.findIndex(y => y[0] === v[0]) === i);
   E.categorias = E.categorias || {};
   if (!Array.isArray(E.categorias[tipo])) E.categorias[tipo] = categoriasSugeridas(tipo);
   return E.categorias[tipo];
@@ -1761,41 +1752,72 @@ function categoriasSugeridas(tipo) {
   return [...top, ...base.filter(([n]) => !top.some(([t]) => t.toLowerCase() === n.toLowerCase()))].slice(0, 12);
 }
 const rapido = { tipo: "gasto", cat: "", plaza: "" };
-function movimiento(tipo, pre) {
+// Lo ya registrado se edita con la misma captura (Sandra, 28 nov 2026: «Que funcionen todos los apartados igual que el que tiene emojis»).
+const registroRapido = (t, id) => (!id ? null : t === "gasto" ? E.gastos.find(g => g.id === id) : t === "personal" ? E.gastosPersonales.find(g => g.id === id) : null);
+function notaDeGasto(g) {
+  if (g.nota !== undefined) return g.nota;
+  const c = g.categoria || "", k = g.concepto || "";
+  return k === c ? "" : k.startsWith(c + " · ") ? k.slice(c.length + 3) : k;
+}
+// op: { id } edita uno ya guardado; { fecha } fecha sugerida; { porPagar } gasto con fecha límite; { plazaId } la plaza que dijo por voz.
+function movimiento(tipo, pre, op = {}) {
   catDesde = "captura";
-  rapido.tipo = tipo || rapido.tipo; rapido.cat = pre || "";
-  const t = rapido.tipo, cats = categorias(t);
+  rapido.tipo = tipo || rapido.tipo;
+  const t = rapido.tipo, viejo = registroRapido(t, op.id);
+  rapido.cat = viejo ? (t === "gasto" ? viejo.categoria || "" : viejo.concepto || "") : pre || "";
+  let cats = categorias(t);
+  if (rapido.cat && t !== "prestamo" && !cats.some(([n]) => n === rapido.cat)) cats = [...cats, [rapido.cat, iconoCat(rapido.cat, cats)]];
+  let porPagar = viejo ? t === "gasto" && !viejo.pagado : t === "gasto" && !!op.porPagar;
+  const fecha = (viejo ? (t === "gasto" ? (viejo.pagado ? viejo.fecha : viejo.vence) : viejo.fecha || (viejo.mes ? viejo.mes + "-01" : "")) : op.fecha) || hoyISO();
+  const nota = viejo ? (t === "gasto" ? notaDeGasto(viejo) : viejo.nota || "") : "";
   const quien = t === "prestamo" ? "deuda" : "categoría";
-  hoja(`<div class="rap-top"><div class="seg rap-tabs" role="tablist">${[["gasto", "Gasto"], ["personal", "Personal"], ["prestamo", "Préstamo"]].map(([k, n]) => `<button type="button" class="${k === t ? "on" : ""}" onclick="movimiento('${k}')">${n}</button>`).join("")}</div>
+  const titulo = viejo ? (t === "gasto" ? "Editar gasto" : "Editar gasto personal") : { gasto: porPagar ? "Gasto por pagar" : "Nuevo gasto", personal: "Nuevo gasto personal", prestamo: "Pago de préstamo" }[t];
+  const fechaTxt = () => (porPagar ? "Fecha límite (te aviso antes)" : "Fecha");
+  hoja(`${viejo ? "" : `<div class="rap-top"><div class="seg rap-tabs" role="tablist">${[["gasto", "Gasto"], ["personal", "Personal"], ["prestamo", "Préstamo"]].map(([k, n]) => `<button type="button" class="${k === t ? "on" : ""}" onclick="movimiento('${k}')">${n}</button>`).join("")}</div>
     <button type="button" class="menu3-btn" aria-label="Opciones: crear, editar o borrar ${quien}" aria-expanded="false" aria-controls="menu3" onclick="const m=$('#menu3');m.hidden=!m.hidden;this.setAttribute('aria-expanded',!m.hidden)">⋮</button></div>
     <div id="menu3" class="menu3-lista" hidden>
       <button type="button" onclick="formCategoria(-1)">＋ Crear ${quien}</button>
       <button type="button" onclick="listaCategorias('editar')">✏️ Editar ${quien === "deuda" ? "deudas" : "categorías"}</button>
-      <button type="button" onclick="listaCategorias('borrar')">🗑️ Borrar ${quien === "deuda" ? "deudas" : "categorías"}</button></div>
+      <button type="button" onclick="listaCategorias('borrar')">🗑️ Borrar ${quien === "deuda" ? "deudas" : "categorías"}</button></div>`}
     <form id="fr2" class="rapido">
-      <input id="rmonto" class="rap-monto" name="monto" type="text" inputmode="decimal" placeholder="$0" autocomplete="off" aria-label="Monto" required>
+      <input id="rmonto" class="rap-monto" name="monto" type="text" inputmode="decimal" placeholder="$0" autocomplete="off" aria-label="Monto" value="${viejo ? esc(viejo.monto) : ""}" required>
+      ${t === "gasto" ? `<div class="seg rap-pago" role="group" aria-label="¿Ya se pagó?"><button type="button" data-p="no" class="${porPagar ? "" : "on"}">Ya pagado</button><button type="button" data-p="si" class="${porPagar ? "on" : ""}">Por pagar</button></div>` : ""}
       <div class="sub">${t === "prestamo" ? "¿A quién le pagas?" : "Categoría"}</div>
       <div class="rap-cats">${cats.map(([n, e]) => `<button type="button" class="rap-cat${n === rapido.cat ? " on" : ""}" data-c="${esc(n)}"><span>${dib(e)}</span>${esc(n)}</button>`).join("")}
         ${!cats.length ? `<p class="sub rap-otro" style="font-weight:400">${t === "prestamo" ? "No tienes deudas registradas." : "No hay categorías."} Toca ⋮ › Crear.</p>` : ""}</div>
       ${t === "prestamo" ? `<div class="dato"><span>Después de este pago debes</span><b class="rojo" id="rdebe">—</b></div>` : ""}
-      ${t === "gasto" ? `<label>Plaza<select name="plaza">${E.plazas.map(p => `<option value="${p.id}" ${p.id === rapido.plaza ? "selected" : ""}>${esc(p.nombre)}</option>`).join("")}</select></label>` : ""}
-      <label>Nota<input name="nota" placeholder="Escribe una nota (opcional)"></label>
-      <label>Fecha<input name="fecha" type="date" value="${hoyISO()}"></label>
-      <button class="btn">Guardar</button></form>`, { gasto: "Nuevo gasto", personal: "Nuevo gasto personal", prestamo: "Pago de préstamo" }[t]);
+      <label>Nota<input name="nota" placeholder="Escribe una nota (opcional)" value="${esc(nota)}"></label>
+      <label><span id="rfechaTxt">${fechaTxt()}</span><input name="fecha" type="date" value="${fecha}"></label>
+      <button class="btn">Guardar</button>
+      ${viejo ? `<button type="button" class="btn sec" onclick="borrarRapido('${t}','${viejo.id}')">Borrar este gasto</button>` : ""}</form>`, titulo);
   const deuda = () => (E.prestamos || []).find(x => x.persona === rapido.cat && saldoPrestamo(x) > 0);
   const pinta = () => { const r = $("#rdebe"), x = deuda(); if (r) r.textContent = x ? pesos(Math.max(0, saldoPrestamo(x) - (Number($("#rmonto").value.replace(/[^\d.]/g, "")) || 0))) : "—"; };
   document.querySelectorAll(".rap-cat").forEach(b => (b.onclick = () => { rapido.cat = b.dataset.c; document.querySelectorAll(".rap-cat").forEach(x => x.classList.toggle("on", x === b)); pinta(); }));
+  // Ya pagado / Por pagar: cambia la fecha a «fecha límite»
+  document.querySelectorAll(".rap-pago button").forEach(b => (b.onclick = () => {
+    porPagar = b.dataset.p === "si";
+    document.querySelectorAll(".rap-pago button").forEach(x => x.classList.toggle("on", x === b));
+    $("#rfechaTxt").textContent = fechaTxt();
+    if (!porPagar && viejo && !viejo.pagado) $("#fr2 [name=fecha]").value = hoyISO();
+  }));
   $("#rmonto").oninput = pinta; pinta();
-  setTimeout(() => $("#rmonto") && $("#rmonto").focus(), 60);
+  if (!viejo) setTimeout(() => $("#rmonto") && $("#rmonto").focus(), 60);
   $("#fr2").onsubmit = async ev => {
     ev.preventDefault();
     const d = Object.fromEntries(new FormData(ev.target)), monto = Number(String(d.monto).replace(/[^\d.]/g, "")) || 0;
     const cat = rapido.cat;
     if (!monto) return alert("Pon el monto.");
     if (!cat) return alert(t === "prestamo" ? "Elige a quién le pagas." : "Elige la categoría.");
-    if (t === "gasto") { rapido.plaza = d.plaza; E.gastos.push({ id: "G" + uid(), concepto: cat + (d.nota ? " · " + d.nota : ""), categoria: cat, plazaId: d.plaza, monto, vence: "", fecha: d.fecha, pagado: true }); }
-    else if (t === "personal") E.gastosPersonales.push({ id: "P" + uid(), mes: d.fecha.slice(0, 7), concepto: cat, monto, nota: d.nota || "" });
-    else { const x = deuda(); if (!x) return alert("No encontré esa deuda."); (x.abonos = x.abonos || []).push({ monto, fecha: d.fecha, nota: d.nota || "" }); }
+    if (!d.fecha) return alert(porPagar ? "Pon la fecha límite." : "Pon la fecha.");
+    if (t === "gasto") {
+      // Sin «Plaza» en la captura (Sergio, 27 nov 2026: «Quita la sección de plaza en ese apartado»); si la dijo por voz, se guarda.
+      const datos = { concepto: cat + (d.nota ? " · " + d.nota : ""), categoria: cat, plazaId: viejo ? viejo.plazaId || "" : op.plazaId || "", monto, nota: d.nota || "", pagado: !porPagar,
+        fecha: porPagar ? "" : d.fecha, vence: porPagar ? d.fecha : viejo ? viejo.vence || "" : "" };
+      if (viejo) Object.assign(viejo, datos); else E.gastos.push({ id: "G" + uid(), ...datos });
+    } else if (t === "personal") {
+      const datos = { mes: d.fecha.slice(0, 7), fecha: d.fecha, concepto: cat, monto, nota: d.nota || "" };
+      if (viejo) Object.assign(viejo, datos); else E.gastosPersonales.push({ id: "P" + uid(), ...datos });
+    } else { const x = deuda(); if (!x) return alert("No encontré esa deuda."); (x.abonos = x.abonos || []).push({ monto, fecha: d.fecha, nota: d.nota || "" }); }
     await guardar(); cerrarHoja(); render();
   };
 }
@@ -1908,7 +1930,7 @@ function vCategorias(arg) {
 }
 function listaCategorias(modo) {
   const t = rapido.tipo, deudas = t === "prestamo";
-  const filas = deudas ? (E.prestamos || []).map((x, i) => [i, x.persona, "🤝", `debes ${pesos(saldoPrestamo(x))}`]) : categorias(t).map(([n, e], i) => [i, n, e, ""]);
+  const filas = deudas ? (E.prestamos || []).map((x, i) => [i, x.persona, x.icono || "🤝", `debes ${pesos(saldoPrestamo(x))}`]) : categorias(t).map(([n, e], i) => [i, n, e, ""]);
   hoja(`<p class="sub" style="font-weight:400">${modo === "editar" ? "Toca la que quieras cambiar." : "Toca la que quieras borrar. Lo que ya registraste no se borra."}</p>
     <div class="card">${filas.length ? filas.map(([i, n, e, x]) => `<button type="button" class="fila cat-fila" onclick="${modo === "editar" ? `formCategoria(${i})` : `borrarCategoria(${i})`}"><span class="giro-ic" aria-hidden="true">${dib(e)}</span><div><b>${esc(n)}</b>${x ? `<small>${x}</small>` : ""}</div><span class="${modo === "borrar" ? "rojo" : ""}">${modo === "editar" ? "✏️" : "🗑️"}</span></button>`).join("") : '<div class="vacio">No hay nada todavía</div>'}</div>
     <button class="btn sec" onclick="formCategoria(-1)">＋ Crear ${deudas ? "deuda" : "categoría"}</button>
@@ -1916,21 +1938,7 @@ function listaCategorias(modo) {
 }
 function formCategoria(i) {
   const t = rapido.tipo, deudas = t === "prestamo";
-  if (deudas) {
-    const x = (E.prestamos || [])[i] || { persona: "", monto: "", fecha: hoyISO(), nota: "" };
-    hoja(`<form id="fcat"><label>¿Quién te prestó?<input name="persona" value="${esc(x.persona)}" required></label>
-      <label>Cuánto le debes en total<input name="monto" type="text" inputmode="decimal" value="${esc(x.monto)}" required></label>
-      <label>Fecha<input name="fecha" type="date" value="${esc(x.fecha)}"></label><label>Nota<input name="nota" value="${esc(x.nota)}"></label>
-      <button class="btn">Guardar</button><button type="button" class="btn sec" onclick="despuesCat('prestamo')">Volver</button></form>`, i < 0 ? "Nueva deuda" : "Editar deuda");
-    $("#fcat").onsubmit = async ev => {
-      ev.preventDefault();
-      const d = Object.fromEntries(new FormData(ev.target)), monto = Number(String(d.monto).replace(/[^\d.]/g, "")) || 0;
-      if (i < 0) (E.prestamos = E.prestamos || []).push({ id: "R" + uid(), persona: d.persona.trim(), monto, fecha: d.fecha, nota: d.nota, abonos: [] });
-      else Object.assign(E.prestamos[i], { persona: d.persona.trim(), monto, fecha: d.fecha, nota: d.nota });
-      await guardar(); despuesCat("prestamo", d.persona.trim());
-    };
-    return;
-  }
+  if (deudas) return formDeuda(i);
   const lista = categorias(t), [viejo, dib0] = lista[i] || ["", "📌"];
   hoja(`<form id="fcat"><label>Nombre<input name="nombre" value="${esc(viejo)}" placeholder="Ej. Súper" required></label>
     ${i >= 0 ? `<p class="sub" style="font-weight:400">Si le cambias el nombre, también se cambia en lo que ya registraste.</p>` : ""}
@@ -1983,15 +1991,37 @@ function vPrestamos() {
   pantalla("Préstamos", "Lo que debes", `
     <div class="kpi"><span>Debes en total</span><b class="${total ? "rojo" : ""}">${pesos(total)}</b></div>
     <div class="dos"><button class="btn" onclick="movimiento('prestamo')">${ic("pago")}Pagar</button><button class="btn sec" onclick="editarPrestamo('')">${ic("mas")}Nueva deuda</button></div>
-    <div class="card">${ps.length ? ps.map(x => `<div class="fila" onclick="verPrestamo('${x.id}')">${`<span class="giro-ic" aria-hidden="true">🤝</span>`}<div><b>${esc(x.persona)}</b><small>Te prestó ${pesos(x.monto)} · pagado ${pesos(pagadoPrestamo(x))}${x.nota ? " · " + esc(x.nota) : ""}</small></div><span>${saldoPrestamo(x) > 0 ? `<b class="rojo">${pesos(saldoPrestamo(x))}</b>` : chip(["Pagado", "v"])}</span></div>`).join("") : '<div class="vacio">Sin préstamos</div>'}</div>`, "#/mas");
+    <div class="card">${ps.length ? ps.map(x => `<div class="fila" onclick="verPrestamo('${x.id}')"><span class="giro-ic" aria-hidden="true">${dib(x.icono || "🤝")}</span><div><b>${esc(x.persona)}</b><small>Te prestó ${pesos(x.monto)} · pagado ${pesos(pagadoPrestamo(x))}${x.nota ? " · " + esc(x.nota) : ""}</small></div><span>${saldoPrestamo(x) > 0 ? `<b class="rojo">${pesos(saldoPrestamo(x))}</b>` : chip(["Pagado", "v"])}</span></div>`).join("") : '<div class="vacio">Sin préstamos</div>'}</div>`, "#/mas");
 }
 function editarPrestamo(id) {
+  catDesde = "pantalla"; rapido.tipo = "prestamo";
+  formDeuda((E.prestamos || []).findIndex(p => p.id === id));
+}
+// Nueva deuda con el mismo formato de la captura: monto grande con teclado de números, dibujo y nota (Sandra, 28 nov 2026).
+function formDeuda(i) {
   E.prestamos = E.prestamos || [];
-  const x = E.prestamos.find(p => p.id === id) || { id: "R" + uid(), persona: "", monto: "", fecha: hoyISO(), nota: "", abonos: [], nuevo: true };
-  formulario(x.nuevo ? "Nueva deuda" : "Préstamo", [["persona", "¿Quién te prestó?"], ["monto", "Cuánto debes", "number"], ["fecha", "Fecha", "date"], ["nota", "Nota"]], x, d => {
-    d.monto = Number(d.monto) || 0; Object.assign(x, d);
-    if (x.nuevo) { delete x.nuevo; E.prestamos.push(x); }
-  });
+  const x = E.prestamos[i] || { persona: "", monto: "", fecha: hoyISO(), nota: "", icono: "🤝" };
+  hoja(`<form id="fcat" class="rapido">
+    <input id="rmonto" class="rap-monto" name="monto" type="text" inputmode="decimal" placeholder="$0" autocomplete="off" aria-label="Cuánto debes en total" value="${x.monto ? esc(x.monto) : ""}" required>
+    <div class="sub">Cuánto debes en total</div>
+    <label>¿Quién te prestó?<input name="persona" value="${esc(x.persona)}" placeholder="Ej. Banco, Mami" required></label>
+    <label>Nota<input name="nota" value="${esc(x.nota)}" placeholder="Escribe una nota (opcional)"></label>
+    <label>Fecha<input name="fecha" type="date" value="${esc(x.fecha || hoyISO())}"></label>
+    <div class="dos"><button class="btn">Guardar</button><button type="button" class="btn sec" onclick="despuesCat('prestamo')">Volver</button></div>
+    ${selectorDibujo("dibujo", x.icono || "🤝")}</form>`, i < 0 ? "Nueva deuda" : "Editar deuda");
+  activarSelector();
+  if (i < 0) setTimeout(() => $("#rmonto") && $("#rmonto").focus(), 60);
+  $("#fcat").onsubmit = async ev => {
+    ev.preventDefault();
+    const d = Object.fromEntries(new FormData(ev.target)), monto = Number(String(d.monto).replace(/[^\d.]/g, "")) || 0, persona = String(d.persona || "").trim();
+    if (!monto) return alert("Pon cuánto debes.");
+    if (!persona) return alert("Escribe quién te prestó.");
+    const icono = d.dibujo || "🤝";
+    recordarDibujo(icono);
+    if (i < 0) E.prestamos.push({ id: "R" + uid(), persona, monto, fecha: d.fecha, nota: d.nota || "", icono, abonos: [] });
+    else Object.assign(E.prestamos[i], { persona, monto, fecha: d.fecha, nota: d.nota || "", icono });
+    await guardar(); despuesCat("prestamo", persona);
+  };
 }
 function verPrestamo(id) {
   const x = E.prestamos.find(p => p.id === id);
@@ -2007,8 +2037,249 @@ async function borrarPrestamo(id) {
   E.prestamos = E.prestamos.filter(p => p.id !== id); await guardar(); cerrarHoja(); render();
 }
 
-/* ===== Reporte para el contador ===== */
-function vReporte(y) {
+/* ===== Reporte con el formato de la hoja de Sandra, del mes o de la semana =====
+   Sergio, 28 nov 2026: «cualquier reporte que se vaya a emitir, que sea con este formato y bajo esas indicaciones».
+   Sandra: «en Gris los locales vacios y en verdecito menta los que tienen adeudo»; «metemos todos los movimientos de dinero menos lo de gastos personales».
+   Saldo = ingresos − gastos + Deuda Sandy (se suma, como en su hoja) = Banco + Efectivo = Total entregado. */
+const lunesDe = f => sumarDias(f, -((aFecha(f).getDay() + 6) % 7));
+const fechaCorta = f => { const d = aFecha(f); return d.getDate() + " " + MESES[d.getMonth()].slice(0, 3); };
+const pesoSigno = n => (Math.round(Number(n) || 0) < 0 ? "-" : "") + pesos(Math.abs(Number(n) || 0));
+function periodoDe(arg) {
+  if (/^s\d{4}-\d{2}-\d{2}$/.test(arg || "")) {
+    const desde = lunesDe(arg.slice(1)), hasta = sumarDias(desde, 6);
+    return { tipo: "semana", clave: "s" + desde, desde, hasta, titulo: `${fechaCorta(desde)} al ${fechaCorta(hasta)}`, cabeza: `SEMANA ${fechaCorta(desde)} AL ${fechaCorta(hasta)}`.toUpperCase(),
+      año: hasta.slice(0, 4), ant: "s" + sumarDias(desde, -7), sig: "s" + sumarDias(desde, 7) };
+  }
+  const mes = /^\d{4}-\d{2}$/.test(arg || "") ? arg : mesActual(), [y, m] = mes.split("-").map(Number);
+  return { tipo: "mes", clave: mes, desde: mes + "-01", hasta: `${mes}-${String(new Date(y, m, 0).getDate()).padStart(2, "0")}`, titulo: nombreMes(mes), cabeza: MESES[m - 1].toUpperCase(),
+    año: String(y), ant: sumarMeses(mes, -1), sig: sumarMeses(mes, 1) };
+}
+// Nombre del local en el reporte: el que Sandra le ponga (Editar local › Nombre en el reporte), o el del inquilino.
+const primerNombre = n => { const w = String(n || "").trim().split(/\s+/); return (w[0] || "") + (w[0] && (w[0].length <= 2 || w[0].endsWith(".")) && w[1] ? " " + w[1] : ""); };
+const nombreReporte = (l, c) => String(l.alias || "").trim() || (c ? primerNombre(c.inquilino.nombre) : "") || l.giro || l.numero;
+function reporteDe(per) {
+  const en = f => !!f && f >= per.desde && f <= per.hasta, hoy = hoyISO(), mesFin = per.hasta.slice(0, 7);
+  const hist = per.tipo === "mes" ? (E.historico || {})[per.clave] : null;
+  const ingresos = [], usados = new Set();
+  // Meses del Excel (antes de la app): tal como estaban anotados.
+  if (hist) for (const x of hist.ingresos || []) ingresos.push({ plaza: x.plaza || "", nombre: x.concepto, local: "", monto: Number(x.monto || 0), nota: x.nota || "", tono: /^vac[ií]o/i.test(x.concepto || "") ? "vacio" : "" });
+  for (const p of E.plazas) for (const l of E.locales.filter(l => l.plazaId === p.id)) {
+    const cs = E.contratos.filter(c => c.localId === l.id);
+    const pagos = E.pagos.filter(x => en(x.fecha) && cs.some(c => c.id === x.contratoId));
+    pagos.forEach(x => usados.add(x));
+    if (hist && !pagos.length) continue;
+    const c = contratoActivo(l.id) || cs.filter(c => cubreMes(c, mesFin)).pop();
+    const monto = pagos.reduce((s, x) => s + Number(x.monto || 0), 0);
+    const debe = c ? mesesCobro(c, mesFin).map(m => cargo(c, m)).filter(x => x.saldo > 0 && x.limite < hoy).reduce((s, x) => s + x.saldo, 0) : 0;
+    const vacio = !c && !pagos.length && l.estado !== "rentado";
+    const meses = [...new Set(pagos.map(x => x.mes))].filter(m => per.tipo === "semana" || m !== per.clave).sort().map(m => MESES[Number(m.slice(5)) - 1].slice(0, 3));
+    const nota = [meses.length ? "renta de " + meses.join(" y ") : "", debe ? "debe " + pesos(debe) : "", !c && l.estado === "rentado" ? "sin datos" : ""].filter(Boolean).join(" · ");
+    ingresos.push({ plaza: p.nombre, nombre: vacio ? { venta: "En venta", entrega: "Por entregar" }[l.estado] || "Vacío" : nombreReporte(l, c), local: l.numero, monto, nota, tono: vacio ? "vacio" : debe ? "debe" : "" });
+  }
+  for (const x of E.pagos) if (en(x.fecha) && !usados.has(x)) ingresos.push({ plaza: "", nombre: "Otro ingreso", local: "", monto: Number(x.monto || 0), nota: x.nota || "", tono: "" });
+  // Gastos: todo el dinero que salió menos lo personal (gastos pagados, reparaciones que pagó Sandra y pagos de préstamos).
+  const gastos = [];
+  if (hist) for (const g of hist.gastos || []) gastos.push({ concepto: g.concepto, monto: Number(g.monto || 0), nota: g.nota || "", fecha: "" });
+  for (const g of E.gastos) if (g.pagado && en(g.fecha)) gastos.push({ concepto: g.concepto, monto: Number(g.monto || 0), nota: plaza(g.plazaId).nombre, fecha: g.fecha });
+  for (const r of E.reparaciones) if (r.quienPaga !== "Inquilino" && en(r.fecha)) { const l = local(r.localId); gastos.push({ concepto: r.titulo, monto: Number(r.costo || 0), nota: l ? nombreLocal(l) : "", fecha: r.fecha }); }
+  for (const x of E.prestamos || []) for (const a of x.abonos || []) if (en(a.fecha)) gastos.push({ concepto: "Pago a " + x.persona, monto: Number(a.monto || 0), nota: a.nota || "Préstamo", fecha: a.fecha });
+  gastos.sort((a, b) => (a.fecha || "").localeCompare(b.fecha || ""));
+  const deuda = (E.deudaSandy || []).filter(x => en(x.fecha)).sort((a, b) => a.fecha.localeCompare(b.fecha)).map(x => ({ id: x.id, concepto: x.concepto, monto: Number(x.monto || 0), fecha: x.fecha }));
+  const suma = a => a.reduce((s, x) => s + Number(x.monto || 0), 0);
+  const tI = suma(ingresos), tG = suma(gastos), tD = suma(deuda);
+  return { per, ingresos, gastos, deuda, tI, tG, tD, saldo: tI - tG + tD, delExcel: !!hist, entregadoExcel: hist ? Number(hist.entregado || 0) : 0,
+    efectivoPagos: E.pagos.filter(x => en(x.fecha) && /efectivo/i.test(x.forma || "")).reduce((s, x) => s + Number(x.monto || 0), 0) };
+}
+// Banco, efectivo y fecha de entrega los pone Sandra; no se congelan al cerrar el mes.
+function conEntrega(R) {
+  const ent = (E.entregas || {})[R.per.clave] || {}, manual = ent.efectivo !== undefined && ent.efectivo !== "";
+  const efectivo = manual ? Number(ent.efectivo) || 0 : R.efectivoPagos || 0;
+  return { ...R, efectivo, efectivoManual: manual, banco: R.saldo - efectivo, entregado: R.saldo, fechaEntrega: ent.fecha || "" };
+}
+const reporteVivo = per => { const c = per.tipo === "mes" ? cierreGuardado(per.clave) : null; return conEntrega(c && c.reporte ? c.reporte : reporteDe(per)); };
+let REP = null;
+function vReporte(arg) {
+  if (/^\d{4}$/.test(arg || "")) return vReporteAnual(arg);
+  const per = periodoDe(arg), cerrado = per.tipo === "mes" ? cierreGuardado(per.clave) : null, fijo = !!(cerrado && cerrado.reporte);
+  const R = (REP = reporteVivo(per));
+  const aMes = per.tipo === "mes" ? per.clave : per.desde.slice(0, 7);
+  const aSemana = per.tipo === "semana" ? per.clave : "s" + lunesDe(per.clave === mesActual() ? hoyISO() : per.desde);
+  pantalla("Reporte", per.tipo === "mes" ? "Del mes" : "De la semana", `
+    <div class="seg rap-tabs rep-tipo"><a class="${per.tipo === "mes" ? "on" : ""}" href="#/reporte/${aMes}">Mes</a><a class="${per.tipo === "semana" ? "on" : ""}" href="#/reporte/${aSemana}">Semana</a></div>
+    <div class="mesnav"><a href="#/reporte/${per.ant}" aria-label="${per.tipo === "mes" ? "Mes anterior" : "Semana anterior"}"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></a><b>${esc(per.titulo)}</b><a href="#/reporte/${per.sig}" aria-label="${per.tipo === "mes" ? "Mes siguiente" : "Semana siguiente"}">${ic("flecha")}</a></div>
+    ${fijo ? `<p class="aviso">Mes cerrado: es la copia guardada. Para cambiarlo, reábrelo en <a href="#/cierre/${per.clave}">Cierre de mes</a>.</p>` : ""}
+    ${R.delExcel ? `<p class="aviso">Mes del Excel (antes de la app). Los gastos que se separaron como personales no salen aquí.</p>` : ""}
+    ${htmlReporte(R, fijo)}
+    <div class="rep-ley"><span><i class="sw vacio"></i>Vacío</span><span><i class="sw debe"></i>Con adeudo</span><span><i class="sw deu"></i>Deuda Sandy</span></div>
+    <div class="dos"><button class="btn" onclick="reporteArchivo('pdf')">${ic("pdf")}PDF</button><button class="btn sec" onclick="reporteArchivo('csv')">${ic("gasto")}Excel (CSV)</button></div>
+    <a class="btn sec chico" href="#/reporte/${per.año}">Para el contador (todo el año)</a>
+    <p class="sub" style="font-weight:400">Ingresos = pagos recibidos ${per.tipo === "mes" ? "en el mes" : "en la semana"}. Gastos = gastos pagados, reparaciones y pagos de préstamos. Lo personal no entra. Deuda Sandy se suma al saldo.</p>`, "#/mas");
+}
+function htmlReporte(R, fijo) {
+  let plazaAnt = null, ing = "";
+  for (const x of R.ingresos) {
+    if (x.plaza !== plazaAnt) { ing += `<tr class="rep-plaza"><td colspan="3">${esc(x.plaza || "Otros")}</td></tr>`; plazaAnt = x.plaza; }
+    ing += `<tr class="${x.tono ? "t-" + x.tono : ""}"><td>${esc(x.nombre)}${x.local ? `<small>${esc(x.local)}</small>` : ""}</td><td class="m">${x.tono === "vacio" && !x.monto ? "" : x.monto ? pesos(x.monto) : "—"}</td><td class="nota">${esc(x.nota)}</td></tr>`;
+  }
+  const gas = R.gastos.map(g => `<tr><td>${esc(g.concepto)}${g.nota ? `<small>${esc(g.nota)}</small>` : ""}</td><td class="m">${pesos(g.monto)}</td></tr>`).join("") || `<tr><td colspan="2" class="vacio-t">Sin gastos</td></tr>`;
+  const deu = R.deuda.map(d => `<tr class="deu-f"><td>${fijo ? esc(d.concepto) : `<button type="button" class="rep-link" onclick="editarDeudaSandy('${d.id}')">${esc(d.concepto)}</button>`}</td><td class="m">${pesos(d.monto)}</td></tr>`).join("")
+    || `<tr><td colspan="2" class="vacio-t">Nada ${R.per.tipo === "mes" ? "este mes" : "esta semana"}</td></tr>`;
+  const ent = R.fechaEntrega ? `Entregado ${aFecha(R.fechaEntrega).getDate()}/${aFecha(R.fechaEntrega).getMonth() + 1}` : "Sin entregar";
+  return `<div class="rep">
+    <div class="rep-cab"><span class="rep-mes">${esc(R.per.cabeza)}</span><span class="rep-año">${R.per.año}</span><button type="button" class="rep-ent" onclick="editarEntrega()" aria-label="Fecha de entrega y efectivo">${ent} ✏️</button></div>
+    <div class="rep-cols">
+      <div class="rep-col"><table class="rep-t ing"><thead><tr><th colspan="3">INGRESOS</th></tr></thead><tbody>${ing}</tbody>
+        <tfoot><tr class="tot"><td>Total:</td><td class="m">${pesos(R.tI)}</td><td></td></tr></tfoot></table></div>
+      <div class="rep-col"><table class="rep-t gas"><thead><tr><th colspan="2">GASTOS</th></tr></thead><tbody>${gas}</tbody>
+        <tfoot><tr class="tot"><td>Total:</td><td class="m">${pesos(R.tG)}</td></tr></tfoot></table>
+        <table class="rep-t deu"><thead><tr><th colspan="2">Deuda Sandy</th></tr></thead><tbody>${deu}</tbody></table>
+        ${fijo ? "" : `<button type="button" class="btn sec chico" onclick="editarDeudaSandy('')">${ic("mas")}Agregar a Deuda Sandy</button>`}</div>
+    </div>
+    <div class="rep-cols">
+      <table class="rep-t res"><tbody>
+        <tr class="r-ing"><td>Total Ingresos:</td><td class="m">${pesos(R.tI)}</td></tr>
+        <tr class="r-gas"><td>Total Gastos:</td><td class="m">${pesos(R.tG)}</td></tr>
+        <tr class="r-deu"><td>Deuda Sandy</td><td class="m">${pesos(R.tD)}</td></tr>
+        <tr class="r-sal"><td>Saldo:</td><td class="m">${pesoSigno(R.saldo)}</td></tr></tbody></table>
+      <table class="rep-t res"><tbody>
+        <tr><td>Banco</td><td class="m">${pesoSigno(R.banco)}</td></tr>
+        <tr><td>Efectivo${R.efectivoManual ? "" : "<small>pagos en efectivo</small>"}</td><td class="m">${pesoSigno(R.efectivo)}</td></tr>
+        <tr class="r-sal"><td>Total Entregado:</td><td class="m">${pesoSigno(R.entregado)}</td></tr></tbody></table>
+    </div>
+    ${R.delExcel && R.entregadoExcel ? `<p class="sub" style="font-weight:400">Entregado según el Excel: ${pesoSigno(R.entregadoExcel)}</p>` : ""}
+  </div>`;
+}
+// Deuda Sandy: renglones que Sandra agrega, cambia o borra; se suman al saldo.
+function editarDeudaSandy(id) {
+  E.deudaSandy = E.deudaSandy || [];
+  const per = REP ? REP.per : periodoDe(""), hoy = hoyISO();
+  const x = E.deudaSandy.find(d => d.id === id) || { id: "", concepto: "", monto: "", fecha: hoy >= per.desde && hoy <= per.hasta ? hoy : per.desde };
+  hoja(`<form id="fds" class="rapido">
+    <input id="rmonto" class="rap-monto" name="monto" type="text" inputmode="decimal" placeholder="$0" autocomplete="off" aria-label="Monto" value="${x.monto ? esc(x.monto) : ""}" required>
+    <label>Concepto<input name="concepto" value="${esc(x.concepto)}" placeholder="Ej. Penalización tarjeta" required></label>
+    <label>Fecha<input name="fecha" type="date" value="${esc(x.fecha)}"></label>
+    <p class="sub" style="font-weight:400">Se suma al saldo, como en la hoja de Sandra.</p>
+    <button class="btn">Guardar</button>
+    ${x.id ? `<button type="button" class="btn sec" onclick="borrarDeudaSandy('${x.id}')">Borrar</button>` : ""}</form>`, x.id ? "Deuda Sandy" : "Agregar a Deuda Sandy");
+  if (!x.id) setTimeout(() => $("#rmonto") && $("#rmonto").focus(), 60);
+  $("#fds").onsubmit = async ev => {
+    ev.preventDefault();
+    const d = Object.fromEntries(new FormData(ev.target)), monto = Number(String(d.monto).replace(/[^\d.-]/g, "")) || 0, concepto = String(d.concepto || "").trim();
+    if (!monto) return alert("Pon el monto.");
+    if (!concepto) return alert("Escribe el concepto.");
+    const datos = { concepto, monto, fecha: d.fecha || hoy };
+    if (x.id) Object.assign(x, datos); else E.deudaSandy.push({ id: "DS" + uid(), ...datos });
+    await guardar(); cerrarHoja(); render();
+  };
+}
+async function borrarDeudaSandy(id) {
+  if (!confirm("¿Borrar este renglón de Deuda Sandy?")) return;
+  E.deudaSandy = (E.deudaSandy || []).filter(x => x.id !== id);
+  await guardar(); cerrarHoja(); render();
+}
+function editarEntrega() {
+  if (!REP) return;
+  const k = REP.per.clave, ent = (E.entregas = E.entregas || {})[k] || {};
+  hoja(`<form id="fent">
+    <label>¿Cuándo se entregó?<input name="fecha" type="date" value="${esc(ent.fecha || "")}"></label>
+    <label>Efectivo<input name="efectivo" type="text" inputmode="decimal" placeholder="Vacío = ${pesos(REP.efectivoPagos)} pagados en efectivo" value="${esc(ent.efectivo ?? "")}"></label>
+    <p class="sub" style="font-weight:400">Banco = Saldo − Efectivo. Total entregado = Banco + Efectivo.</p>
+    <button class="btn">Guardar</button></form>`, "Entrega · " + REP.per.titulo);
+  $("#fent").onsubmit = async ev => {
+    ev.preventDefault();
+    const d = Object.fromEntries(new FormData(ev.target)), ef = String(d.efectivo || "").replace(/[^\d.-]/g, "");
+    E.entregas[k] = { fecha: d.fecha || "", ...(ef !== "" ? { efectivo: Number(ef) || 0 } : {}) };
+    await guardar(); cerrarHoja(); render();
+  };
+}
+function reporteArchivo(tipo, R = REP) {
+  if (!R) return;
+  const nombre = "Reporte " + (R.per.tipo === "mes" ? nombreMes(R.per.clave) : "semana " + R.per.titulo);
+  if (tipo === "csv") return compartirArchivo(new File([reporteCSV(R)], nombre + ".csv", { type: "text/csv" }), nombre);
+  const f = reportePDF(R, nombre + ".pdf");
+  if (f) compartirArchivo(f, nombre);
+}
+// Excel: ingresos a la izquierda y gastos a la derecha, como la hoja.
+function reporteCSV(R) {
+  const izq = [["", R.per.cabeza, R.per.año, ""], ["", "INGRESOS", "", ""]];
+  let plazaAnt = null;
+  for (const x of R.ingresos) { izq.push([x.plaza !== plazaAnt ? x.plaza : "", x.nombre + (x.local ? " (" + x.local + ")" : ""), x.tono === "vacio" && !x.monto ? "" : x.monto, x.nota]); plazaAnt = x.plaza; }
+  izq.push(["", "Total:", R.tI, ""]);
+  const der = [[R.fechaEntrega ? "Entregado " + fechaBonita(R.fechaEntrega) : "Sin entregar", ""], ["GASTOS", ""], ...R.gastos.map(g => [g.concepto + (g.nota ? " (" + g.nota + ")" : ""), g.monto]),
+    ["Total:", R.tG], ["", ""], ["Deuda Sandy", ""], ...R.deuda.map(d => [d.concepto, d.monto])];
+  const filas = [];
+  for (let i = 0; i < Math.max(izq.length, der.length); i++) filas.push([...(izq[i] || ["", "", "", ""]), "", ...(der[i] || ["", ""])]);
+  filas.push([], ["", "Total Ingresos:", R.tI, "", "", "Banco", R.banco], ["", "Total Gastos:", R.tG, "", "", "Efectivo", R.efectivo],
+    ["", "Deuda Sandy", R.tD, "", "", "Total Entregado:", R.entregado], ["", "Saldo:", R.saldo]);
+  return csv(filas);
+}
+// PDF con los colores de la hoja: ingresos y gastos lado a lado; si no caben, siguen en la hoja siguiente.
+function reportePDF(R, nombreArchivo) {
+  if (!window.jspdf) { alert("Para hacer PDF necesitas internet la primera vez."); return null; }
+  const doc = new window.jspdf.jsPDF({ unit: "pt", format: "letter" });
+  const PW = doc.internal.pageSize.getWidth(), PH = doc.internal.pageSize.getHeight(), M = 36, G = 16, CW = (PW - 2 * M - G) / 2, RH = 15, TOPE = PH - M - 14;
+  const C = { mes: [255, 0, 255], ing: [142, 124, 195], ing2: [180, 167, 214], gas: [109, 158, 235], gas2: [164, 194, 244], deu: [0, 255, 0], sal: [70, 189, 198], vacio: [204, 204, 204], debe: [182, 242, 211], plaza: [236, 232, 246] };
+  const txt = t => String(t ?? "").replace(/—/g, "-").replace(/−/g, "-");
+  const renglon = (x, y, w, f) => {
+    if (f.fondo) { doc.setFillColor(...f.fondo); doc.rect(x, y, w, RH, "F"); }
+    if (!f.sinBorde) { doc.setDrawColor(200, 200, 200); doc.setLineWidth(0.5); doc.rect(x, y, w, RH); }
+    let cx = x;
+    f.celdas.forEach((t, i) => {
+      const cw = f.anchos[i] * w, chico = f.chicos && f.chicos[i];
+      doc.setFont("helvetica", f.negrita ? "bold" : "normal"); doc.setFontSize(chico ? 7 : f.grande ? 11 : 9); doc.setTextColor(25, 25, 25);
+      const s = doc.splitTextToSize(txt(t), cw - 6)[0] || "";
+      if (f.der && f.der[i]) doc.text(s, cx + cw - 3, y + RH - 4.5, { align: "right" });
+      else if (f.centro) doc.text(s, cx + cw / 2, y + RH - 4.5, { align: "center" });
+      else doc.text(s, cx + 3, y + RH - 4.5);
+      cx += cw;
+    });
+  };
+  // Dibuja una columna; si se acaba la hoja, sigue arriba de la siguiente.
+  const columna = (x, w, filas, y0) => {
+    let pag = 1, y = y0;
+    doc.setPage(1);
+    for (const f of filas) {
+      if (y + RH > TOPE) { pag++; if (doc.getNumberOfPages() < pag) doc.addPage(); doc.setPage(pag); y = M; }
+      renglon(x, y, w, f); y += RH;
+    }
+    return { pag, y };
+  };
+  // Encabezado: mes, año y entrega
+  const y0 = M;
+  renglon(M, y0, CW * 0.72, { celdas: [R.per.cabeza], anchos: [1], fondo: C.mes, negrita: true, centro: true, grande: true });
+  renglon(M + CW * 0.72, y0, CW * 0.28, { celdas: [R.per.año], anchos: [1], fondo: C.mes, negrita: true, centro: true, grande: true });
+  renglon(M + CW + G, y0, CW, { celdas: [R.fechaEntrega ? "Entregado " + aFecha(R.fechaEntrega).getDate() + "/" + (aFecha(R.fechaEntrega).getMonth() + 1) : "Sin entregar"], anchos: [1], negrita: true, centro: true, grande: true });
+  const AI = [0.5, 0.22, 0.28], AG = [0.7, 0.3], D3 = [false, true, false], D2 = [false, true];
+  const izq = [{ celdas: ["INGRESOS"], anchos: [1], fondo: C.ing, negrita: true, centro: true }];
+  let plazaAnt = null;
+  for (const x of R.ingresos) {
+    if (x.plaza !== plazaAnt) { izq.push({ celdas: [x.plaza || "Otros"], anchos: [1], fondo: C.plaza, negrita: true, chicos: [true] }); plazaAnt = x.plaza; }
+    izq.push({ celdas: [x.nombre + (x.local ? " (" + x.local + ")" : ""), x.tono === "vacio" && !x.monto ? "" : x.monto ? pesos(x.monto) : "-", x.nota], anchos: AI, der: D3, chicos: [false, false, true], fondo: x.tono === "vacio" ? C.vacio : x.tono === "debe" ? C.debe : null });
+  }
+  izq.push({ celdas: ["Total:", pesos(R.tI), ""], anchos: AI, der: D3, fondo: C.ing2, negrita: true });
+  const der = [{ celdas: ["GASTOS"], anchos: [1], fondo: C.gas, negrita: true, centro: true },
+    ...(R.gastos.length ? R.gastos.map(g => ({ celdas: [g.concepto, pesos(g.monto)], anchos: AG, der: D2 })) : [{ celdas: ["Sin gastos", ""], anchos: AG }]),
+    { celdas: ["Total:", pesos(R.tG)], anchos: AG, der: D2, fondo: C.gas, negrita: true }];
+  const deu = [{ celdas: ["Deuda Sandy", ""], anchos: AG, negrita: true }, ...R.deuda.map(d => ({ celdas: [d.concepto, pesos(d.monto)], anchos: AG, der: D2, fondo: C.deu }))];
+  const top = y0 + RH * 1.8;
+  const a = columna(M, CW, izq, top), b = columna(M + CW + G, CW, [...der, { celdas: ["", ""], anchos: AG, sinBorde: true }, ...deu], top);
+  // Resumen abajo, en la última hoja usada
+  let pag = Math.max(a.pag, b.pag), y = (a.pag === b.pag ? Math.max(a.y, b.y) : a.pag > b.pag ? a.y : b.y) + RH;
+  if (y + RH * 4 > TOPE) { pag++; doc.addPage(); y = M; }
+  doc.setPage(pag);
+  const AR = [0.6, 0.4], DR = [false, true];
+  [["Total Ingresos:", pesos(R.tI), C.ing2], ["Total Gastos:", pesos(R.tG), C.gas], ["Deuda Sandy", pesos(R.tD), C.deu], ["Saldo:", pesoSigno(R.saldo), C.sal]]
+    .forEach(([t, v, c], i) => renglon(M, y + i * RH, CW * 0.8, { celdas: [t, v], anchos: AR, der: DR, fondo: c, negrita: i === 3 }));
+  [["Banco", pesoSigno(R.banco), null], ["Efectivo", pesoSigno(R.efectivo), null], ["Total Entregado:", pesoSigno(R.entregado), C.sal]]
+    .forEach(([t, v, c], i) => renglon(M + CW + G, y + i * RH, CW, { celdas: [t, v], anchos: AR, der: DR, fondo: c, negrita: i === 2 }));
+  // Pie con número de hoja
+  const n = doc.getNumberOfPages();
+  for (let i = 1; i <= n; i++) { doc.setPage(i); doc.setFont("helvetica", "normal"); doc.setFontSize(7.5); doc.setTextColor(120, 120, 120); doc.text(`Reporte ${txt(R.per.titulo)} · hoja ${i} de ${n}`, PW / 2, PH - M / 2, { align: "center" }); }
+  return new File([doc.output("blob")], nombreArchivo, { type: "application/pdf" });
+}
+
+/* ===== Reporte del año para el contador ===== */
+function vReporteAnual(y) {
   y = Number(y) || new Date().getFullYear();
   const pagosA = E.pagos.filter(p => p.fecha.startsWith(y));
   const gastosA = E.gastos.filter(g => g.pagado && (g.fecha || "").startsWith(y));
@@ -2022,14 +2293,14 @@ function vReporte(y) {
   const tI = filas.reduce((s, f) => s + f[1], 0), tG = filas.reduce((s, f) => s + f[2], 0);
   const porPlaza = E.plazas.map(p => [p.nombre, pagosA.filter(x => { const c = E.contratos.find(c => c.id === x.contratoId); return c && local(c.localId).plazaId === p.id; }).reduce((s, x) => s + x.monto, 0)]);
   const morales = E.contratos.filter(c => /moral/.test(c.inquilino.tipo) && pagosA.some(p => p.contratoId === c.id));
-  pantalla("Reporte", String(y), `
+  pantalla("Para el contador", String(y), `
     <div class="mesnav"><a href="#/reporte/${y - 1}" aria-label="Año anterior"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></a><b>${y}</b><a href="#/reporte/${y + 1}" aria-label="Año siguiente">${ic("flecha")}</a></div>
     <div class="kpis"><div class="kpi"><span>Cobrado</span><b>${pesos(tI)}</b></div><div class="kpi"><span>Ganancia</span><b>${pesos(tI - tG)}</b></div></div>
     <div class="card"><table class="tabla"><tr><th>Mes</th><th>Cobrado</th><th>Gastos</th></tr>${filas.map(f => `<tr><td>${f[0].slice(0, 3)}</td><td>${pesos(f[1])}</td><td>${pesos(f[2])}</td></tr>`).join("")}
     <tr><th>Total</th><th>${pesos(tI)}</th><th>${pesos(tG)}</th></tr></table></div>
     <h2>Por plaza</h2><div class="card">${porPlaza.map(([n, v]) => `<div class="dato"><span>${esc(n)}</span>${pesos(v)}</div>`).join("")}</div>
     ${morales.length ? `<div class="card aviso">${morales.length} inquilino(s) son empresa: deben retenerte impuestos. Pásale este reporte a tu contador.</div>` : ""}
-    <button class="btn" onclick="exportarExcel(${y})">Descargar para el contador (Excel)</button>`, "#/mas");
+    <button class="btn" onclick="exportarExcel(${y})">Descargar para el contador (Excel)</button>`, "#/reporte");
 }
 function csv(filas) { return "﻿" + filas.map(f => f.map(x => `"${String(x ?? "").replace(/"/g, '""')}"`).join(",")).join("\r\n"); }
 function exportarExcel(y) {
@@ -2121,7 +2392,7 @@ function exportarCalendario() {
     add(primera.limite, `Revisar renta ${n} (${c.inquilino.nombre})`, `FREQ=MONTHLY;UNTIL=${fmt(fin)}`);
     add(sumarDias(fin, -E.ajustes.avisoRenovacion), `Renovar contrato ${n}`);
   }
-  for (const g of E.gastos) if (!g.pagado && g.vence) add(sumarDias(g.vence, -7), `Pagar ${g.concepto} (${plaza(g.plazaId).nombre})`);
+  for (const g of E.gastos) if (!g.pagado && g.vence) add(sumarDias(g.vence, -7), `Pagar ${g.concepto}${plaza(g.plazaId).nombre ? ` (${plaza(g.plazaId).nombre})` : ""}`);
   const ics = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Rentas Sandra//ES", ...ev, "END:VCALENDAR"].join("\r\n");
   compartirArchivo(new File([ics], "recordatorios-rentas.ics", { type: "text/calendar" }), "Recordatorios");
 }
@@ -2170,27 +2441,271 @@ function vMas() {
     <a class="fila" href="#/prestamos"><div>${ic("pago")}Préstamos<small>Lo que debes y lo que pagas</small></div>${ic("flecha")}</a>
     <a class="fila" href="#/categorias/gasto"><div>${ic("ajustes")}Categorías<small>Crea, edita o borra las de gastos y personales</small></div>${ic("flecha")}</a>
     <a class="fila" href="#/personales"><div>${ic("gasto")}Gastos personales<small>Aparte de los locales</small></div>${ic("flecha")}</a>
-    <a class="fila" href="#/reporte"><div>${ic("gasto")}Reporte para el contador<small>Ingresos, gastos y ganancia</small></div>${ic("flecha")}</a>
+    <a class="fila" href="#/reporte"><div>${ic("gasto")}Reporte del mes o de la semana<small>Como la hoja de Sandra; también para el contador</small></div>${ic("flecha")}</a>
     <a class="fila" href="#/cierre"><div>${ic("pdf")}Cierre de mes<small>Ingresos, gastos y cuentas del mes</small></div>${ic("flecha")}</a>
     <a class="fila" href="#/calendario"><div>${ic("cal")}Calendario de locales<small>Quién paga y cuándo, por mes</small></div>${ic("flecha")}</a>
     <a class="fila" href="#/banco"><div>${ic("banco")}Revisar con el banco<small>Sube tu estado de cuenta</small></div>${ic("flecha")}</a>
     <a class="fila" onclick="exportarCalendario()"><div>${ic("cal")}Recordatorios en mi calendario<small>Rentas y renovaciones</small></div>${ic("flecha")}</a>
     <a class="fila" href="#/drive"><div>${ic("respaldo")}Google Drive<small>${driveActivo() ? "Conectado: se guarda solo" : "Respaldo automático y usar en varios aparatos"}</small></div>${ic("flecha")}</a>
     <a class="fila" href="#/respaldo"><div>${ic("respaldo")}Respaldo<small>${E.ultimoRespaldo ? "Último: " + fechaBonita(E.ultimoRespaldo) : "Aún no tienes"}</small></div>${ic("flecha")}</a>
-    <a class="fila" href="#/plazas"><div>${ic("plaza")}Plazas<small>Direcciones y predial</small></div>${ic("flecha")}</a>
+    <a class="fila" href="#/activos"><div>${ic("plaza")}Activos<small>Cada inmueble: datos, m², plano, fotos y comparativa</small></div>${ic("flecha")}</a>
+    <a class="fila" href="#/vencimientos"><div>${ic("cal")}Vencimientos<small>Predial, luz, agua, licencias: avisa a 60, 30, 15 y 7 días</small></div>${ic("flecha")}</a>
+    <a class="fila" href="#/calificacion"><div>${ic("alerta")}Calificación de inquilinos<small>Puntuales, se atrasan y morosos</small></div>${ic("flecha")}</a>
     <a class="fila" href="#/ajustes"><div>${ic("ajustes")}Ajustes<small>Gracia, recargos, contrato modelo</small></div>${ic("flecha")}</a></div>`);
 }
-function vPlazas() {
-  pantalla("Plazas", "", `<div class="card">${E.plazas.map(p => `<div class="fila" onclick="editarPlaza('${p.id}')"><div><b>${esc(p.nombre)}</b><small>${esc(p.municipio || "Sin municipio")} · ${esc(p.direccion)}</small></div>${ic("flecha")}</div>`).join("")}</div>
-    <button class="btn sec" onclick="editarPlaza('')">${ic("mas")}Agregar plaza</button>`, "#/mas");
+/* ===== Calificación de inquilinos: sale sola de sus pagos =====
+   Sergio, 28 nov 2026: «Quienes se atrasan, quienes son buenos, quienes son malos, quienes son puntuales». */
+function calificacion(c) {
+  const hoy = hoyISO();
+  const meses = mesesCobro(c).map(m => cargo(c, m)).filter(x => x.pagado >= x.total || x.limite < hoy);
+  let aTiempo = 0, tarde = 0, sinPagar = 0, dias = 0;
+  for (const x of meses) {
+    if (x.pagado >= x.total) {
+      const ult = x.pagos.map(p => p.fecha).filter(Boolean).sort().pop() || x.limite;
+      if (ult <= x.limite) aTiempo++; else { tarde++; dias += diasEntre(x.limite, ult); }
+    } else sinPagar++;
+  }
+  const n = meses.length, at = atrasos(c), viejo = at.length ? diasEntre(at[0].limite, hoy) : 0, pct = n ? aTiempo / n : 0;
+  const k = !n ? ["Sin historial", "g"] : sinPagar >= 2 || viejo > 30 || (n >= 4 && pct < 0.5) ? ["Moroso", "r"] : sinPagar || pct < 0.9 ? ["Se atrasa", "a"] : ["Puntual", "v"];
+  const texto = !n ? "Aún no hay meses que calificar" : [`${aTiempo} de ${n} ${n === 1 ? "mes" : "meses"} a tiempo`, tarde ? `${tarde} tarde (${Math.round(dias / tarde)} días en promedio)` : "", sinPagar ? `${sinPagar} sin pagar` : ""].filter(Boolean).join(" · ");
+  return { k, n, aTiempo, tarde, sinPagar, pct, texto, deuda: at.reduce((s, x) => s + x.saldo, 0) };
+}
+function vCalificacion() {
+  const filas = activos().map(c => ({ c, l: local(c.localId), r: calificacion(c) })).filter(x => x.l);
+  const cuenta = k => filas.filter(x => x.r.k[0] === k).length;
+  const nombres = { Moroso: "Morosos", "Se atrasa": "Se atrasan", Puntual: "Puntuales", "Sin historial": "Sin historial todavía" };
+  pantalla("Calificación", "De tus inquilinos", `
+    <div class="cifras"><div><span>Puntuales</span><b class="verde">${cuenta("Puntual")}</b></div><div><span>Se atrasan</span><b class="ambar">${cuenta("Se atrasa")}</b></div><div><span>Morosos</span><b class="rojo">${cuenta("Moroso")}</b></div></div>
+    ${Object.keys(nombres).map(k => { const xs = filas.filter(x => x.r.k[0] === k); return xs.length ? `<h2>${nombres[k]} (${xs.length})</h2><div class="card">${xs.map(({ c, l, r }) => `<a class="fila" href="#/local/${l.id}">${giroIcono(l.giro, l)}<div><b>${esc(c.inquilino.nombre)}</b><small>${esc(nombreLocal(l))} · ${esc(r.texto)}${r.deuda ? " · debe " + pesos(r.deuda) : ""}</small></div>${chip(r.k)}</a>`).join("")}</div>` : ""; }).join("") || '<div class="card vacio">Sin inquilinos</div>'}
+    <p class="sub" style="font-weight:400">Sale sola de los pagos que registras. A tiempo = pagó completo antes del límite (día de pago más días de gracia). Puntual: 9 de cada 10 meses a tiempo. Moroso: debe 2 meses o más, o tiene un mes con más de 30 días de atraso. Cuenta desde que la app empezó a cobrar.</p>`, "#/mas");
+}
+
+/* ===== Activos: cada inmueble con sus datos, plano, fotos y comparativa por m² =====
+   Sergio, 28 nov 2026: «poder subir la cuestión del predial, los metros cuadrados, el plano, fotos, y que ella lo pueda modificar
+   y agregar o quitar campos, y que sea dinámico, que no se sature mucho». Las casas y lo personal quedan fuera. */
+const CAMPOS_ACTIVO_BASE = [
+  { k: "claveCatastral", n: "Clave catastral" }, { k: "predial", n: "Cuenta predial" },
+  { k: "m2Terreno", n: "m² de terreno", t: "number" }, { k: "m2Construccion", n: "m² de construcción", t: "number" },
+  { k: "costo", n: "Cuánto costó", t: "dinero" }, { k: "fechaCompra", n: "Fecha de compra", t: "date" }, { k: "valorVenta", n: "En cuánto se vende hoy", t: "dinero" },
+];
+const TIPOS_CAMPO = { "": "Texto", number: "Número", dinero: "Dinero", date: "Fecha" };
+function camposActivo() {
+  if (!Array.isArray(E.camposActivo)) E.camposActivo = structuredClone(CAMPOS_ACTIVO_BASE);
+  return E.camposActivo;
+}
+const camposVisibles = () => camposActivo().filter(f => !f.quitado);
+const valorCampo = (p, f) => (p[f.k] === undefined || p[f.k] === null ? "" : String(p[f.k]).trim());
+function textoCampo(p, f) {
+  const v = valorCampo(p, f);
+  if (!v) return "";
+  if (f.t === "date") return fechaBonita(v);
+  if (f.t === "dinero") return pesos(v);
+  if (f.t === "number") return Number(v).toLocaleString("es-MX");
+  return esc(v);
+}
+function numerosActivo(p) {
+  const ls = E.locales.filter(l => l.plazaId === p.id);
+  const renta = ls.reduce((s, l) => { const c = contratoActivo(l.id); return s + (c ? Number(c.renta) || 0 : 0); }, 0);
+  const m2 = Number(p.m2Construccion) || Number(p.m2Terreno) || 0, costo = Number(p.costo) || 0, venta = Number(p.valorVenta) || 0;
+  return { ls, locales: ls.length, rentados: ls.filter(l => l.estado === "rentado").length, renta, m2,
+    rentaM2: m2 ? renta / m2 : 0, costoM2: m2 && costo ? costo / m2 : 0, ventaM2: m2 && venta ? venta / m2 : 0, rinde: venta || costo ? (renta * 12) / (venta || costo) * 100 : 0 };
+}
+const m2Txt = n => Number(n).toLocaleString("es-MX", { maximumFractionDigits: 1 });
+function vActivos() {
+  const N = E.plazas.map(p => ({ p, ...numerosActivo(p) }));
+  pantalla("Activos", `${E.plazas.length} inmuebles · ${pesos(N.reduce((s, x) => s + x.renta, 0))} de renta al mes`, `
+    ${tiraVencimientos()}
+    <div class="card">${N.map(x => `<a class="fila" href="#/activo/${x.p.id}"><span class="giro-ic" aria-hidden="true">${dib(x.p.icono || "🏢")}</span><div><b>${esc(x.p.nombre)}</b><small>${x.locales} ${x.locales === 1 ? "local" : "locales"} · ${x.rentados} ${x.rentados === 1 ? "rentado" : "rentados"}${x.renta ? " · " + pesos(x.renta) + " al mes" : ""}${x.m2 ? " · " + m2Txt(x.m2) + " m²" : ""}</small></div>${chipVenc(x.p.id)}${ic("flecha")}</a>`).join("")}</div>
+    <button class="btn sec" onclick="editarPlaza('')">${ic("mas")}Agregar inmueble</button>
+    <h2>Comparativa por m²</h2>
+    <div class="card"><div class="comp-wrap"><table class="tabla comp-t"><thead><tr><th>Inmueble</th><th>Renta al mes</th><th>m²</th><th>Renta por m²</th><th>Costo por m²</th><th>Venta por m²</th><th>Rinde al año</th></tr></thead>
+      <tbody>${N.map(x => `<tr><td>${esc(x.p.nombre)}</td><td>${x.renta ? pesos(x.renta) : "—"}</td><td>${x.m2 ? m2Txt(x.m2) : "—"}</td><td>${x.rentaM2 ? pesos(x.rentaM2) : "—"}</td><td>${x.costoM2 ? pesos(x.costoM2) : "—"}</td><td>${x.ventaM2 ? pesos(x.ventaM2) : "—"}</td><td>${x.rinde ? x.rinde.toFixed(1) + " %" : "—"}</td></tr>`).join("")}</tbody></table></div>
+      <p class="sub" style="font-weight:400">m² de construcción (si no hay, de terreno). Rinde al año = renta de 12 meses ÷ en cuánto se vende (o lo que costó). Llena m², costo y venta en cada inmueble.</p></div>
+    <button class="btn sec chico" onclick="editarCamposActivo()">${ic("ajustes")}Agregar o quitar datos que se piden</button>`, "#/mas");
+}
+function vActivo(id) {
+  const p = E.plazas.find(x => x.id === id);
+  if (!p) return (location.hash = "#/activos");
+  const N = numerosActivo(p), cs = camposVisibles(), llenos = cs.filter(f => valorCampo(p, f)), faltan = cs.length - llenos.length;
+  const obs = (E.obligaciones || []).filter(o => o.plazaId === id).sort((a, b) => (a.hecho ? 1 : 0) - (b.hecho ? 1 : 0) || (a.vence || "").localeCompare(b.vence || ""));
+  pantalla(p.nombre, "Activo", `
+    <div class="card">
+      ${p.direccion ? `<div class="dato"><span>Dirección</span>${esc(p.direccion)}</div>` : ""}${p.municipio ? `<div class="dato"><span>Municipio</span>${esc(p.municipio)}</div>` : ""}
+      ${llenos.map(f => `<div class="dato"><span>${esc(f.n)}</span>${textoCampo(p, f)}</div>`).join("")}
+      ${p.notas ? `<div class="dato"><span>Notas</span>${esc(p.notas)}</div>` : ""}
+      <button class="btn sec chico" onclick="editarPlaza('${p.id}')">${faltan ? `Completar datos (faltan ${faltan})` : "Editar datos"}</button></div>
+    <div class="cifras"><div><span>Renta al mes</span><b>${pesos(N.renta)}</b></div><div><span>Renta por m²</span><b>${N.rentaM2 ? pesos(N.rentaM2) : "—"}</b></div><div><span>Rinde al año</span><b>${N.rinde ? N.rinde.toFixed(1) + " %" : "—"}</b></div></div>
+    <h2>Cumplimiento</h2>
+    <div class="card">${obs.length ? obs.map(filaObligacion).join("") : '<div class="vacio">Agrega el predial, la luz, el agua, licencias y permisos para que te avise antes de que venzan.</div>'}
+      <button class="btn sec chico" onclick="nuevaObligacion('${p.id}')">${ic("mas")}Agregar predial, luz, agua, licencia…</button></div>
+    <h2>Plano</h2><div class="card"><div class="fotos">${miniaturas(p.plano)}${botonFoto("plano", p.plano, `fotoActivo('${p.id}','plano')`, "Agregar plano (foto o PDF)")}</div></div>
+    <h2>Fotos</h2><div class="card"><div class="fotos">${miniaturas(p.fotos)}${botonFoto("fotosActivo", p.fotos, `fotoActivo('${p.id}','fotos')`, "Agregar foto del inmueble")}</div></div>
+    <h2>Locales (${N.locales})</h2><div class="card">${N.ls.map(l => { const c = contratoActivo(l.id); return `<a class="fila" href="#/local/${l.id}">${giroIcono(l.giro, l)}<div><b>${esc(l.numero)}</b><small>${c ? esc(c.inquilino.nombre) + " · " + pesos(c.renta) : esc(l.giro || "")}</small></div>${chip(estadoLocal(l))}</a>`; }).join("") || '<div class="vacio">Sin locales</div>'}</div>`, "#/activos");
 }
 function editarPlaza(id) {
-  const p = E.plazas.find(x => x.id === id) || { id: "P" + uid(), nombre: "", direccion: "", predial: "", nuevo: true };
-  formulario(p.nuevo ? "Nueva plaza" : "Plaza", [["nombre", "Nombre"], ["direccion", "Dirección completa", "textarea", 2], ["predial", "Cuenta predial"],
-    ["municipio", "Municipio", "select", ["", ...E.ajustes.municipios.map(m => m.nombre)]]], p, d => {
+  const p = E.plazas.find(x => x.id === id) || { id: "P" + uid(), nombre: "", direccion: "", predial: "", municipio: "", nuevo: true };
+  formulario(p.nuevo ? "Nuevo inmueble" : "Datos de " + p.nombre, [["nombre", "Nombre"], ["direccion", "Dirección completa", "textarea", 2],
+    ["municipio", "Municipio", "select", ["", ...E.ajustes.municipios.map(m => m.nombre)]],
+    ...camposVisibles().map(f => [f.k, f.n, f.t === "dinero" ? "number" : f.t || "text"]), ["notas", "Notas", "textarea", 2]], p, d => {
+    if (!String(d.nombre || "").trim()) { alert("Escribe el nombre."); return false; }
     Object.assign(p, d);
     if (p.nuevo) { delete p.nuevo; E.plazas.push(p); }
   });
+  $("#hoja-cuerpo").insertAdjacentHTML("beforeend", `<button type="button" class="btn sec chico" onclick="editarCamposActivo()">Agregar o quitar datos que se piden</button>`);
+}
+// Datos que se piden en cada inmueble: Sandra los agrega o los quita (lo ya escrito no se borra).
+function editarCamposActivo() {
+  const cs = camposActivo(), vis = cs.filter(f => !f.quitado), quitados = cs.filter(f => f.quitado);
+  hoja(`<p class="sub" style="font-weight:400">Se piden en cada inmueble. Quita los que no uses o agrega los tuyos. Lo ya escrito no se borra.</p>
+    <div class="card">${vis.map(f => `<div class="fila"><div><b>${esc(f.n)}</b><small>${TIPOS_CAMPO[f.t || ""]}</small></div><button type="button" class="ic-btn" onclick="quitarCampoActivo('${f.k}')" aria-label="Quitar ${esc(f.n)}">🗑️</button></div>`).join("") || '<div class="vacio">No se pide ningún dato</div>'}</div>
+    <form id="fcampo"><label>Nuevo dato<input name="n" placeholder="Ej. Número de medidor de luz" required></label>
+      <label>Tipo<select name="t">${Object.entries(TIPOS_CAMPO).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></label>
+      <button class="btn">Agregar</button></form>
+    ${quitados.length ? `<div class="sub">Quitados</div><div class="card">${quitados.map(f => `<div class="fila"><div><b>${esc(f.n)}</b></div><button type="button" class="btn sec chico" onclick="ponerCampoActivo('${f.k}')">Volver a pedir</button></div>`).join("")}</div>` : ""}`, "Datos de los inmuebles");
+  $("#fcampo").onsubmit = async ev => {
+    ev.preventDefault();
+    const d = Object.fromEntries(new FormData(ev.target)), n = String(d.n || "").trim();
+    if (!n) return;
+    const ya = cs.find(f => f.n.toLowerCase() === n.toLowerCase());
+    if (ya && !ya.quitado) return alert("Ya se pide ese dato.");
+    if (ya) delete ya.quitado; else cs.push({ k: "c_" + uid(), n, ...(d.t ? { t: d.t } : {}) });
+    await guardar(); editarCamposActivo();
+  };
+}
+async function quitarCampoActivo(k) {
+  const f = camposActivo().find(x => x.k === k); if (!f) return;
+  if (!confirm(`¿Dejar de pedir «${f.n}»? Lo que ya escribiste se guarda por si lo vuelves a pedir.`)) return;
+  f.quitado = true; await guardar(); editarCamposActivo();
+}
+async function ponerCampoActivo(k) {
+  const f = camposActivo().find(x => x.k === k); if (!f) return;
+  delete f.quitado; await guardar(); editarCamposActivo();
+}
+async function fotoActivo(id, campo) {
+  const p = E.plazas.find(x => x.id === id); if (!p) return;
+  const ids = await pedirFotos();
+  if (!ids.length) return;
+  (p[campo] = p[campo] || []).push(...ids);
+  await guardar(); render();
+}
+
+/* ===== Cumplimiento de cada inmueble: predial, agua, luz, licencias, permisos… =====
+   Sergio, 28 nov 2026: «que cada inmueble esté al corriente al predial, de luz, de agua, de permisos, licencias»; avisos a 60, 30, 15 y 7 días,
+   escalonados como la foto de ba-ul, con globito con el número y grupos que se ocultan o despliegan. */
+const TIPOS_OBLIG = [["Predial", "🏛️", 12], ["Agua", "💧", 2], ["Luz", "💡", 2], ["Licencia", "🧾", 12], ["Protección civil", "🧯", 12], ["Seguro", "🛡️", 12], ["Teléfono e internet", "📱", 1], ["Otro", "📌", 0]];
+const tipoOblig = t => TIPOS_OBLIG.find(x => x[0] === t) || TIPOS_OBLIG[TIPOS_OBLIG.length - 1];
+const ETAPAS = [["vencido", "Vencidos"], ["7", "Esta semana"], ["15", "En 15 días"], ["30", "Este mes"], ["60", "En 2 meses"]];
+const ETAPA_TXT = { vencido: "ya venció", 7: "en 1 semana", 15: "en 15 días", 30: "en 1 mes", 60: "en 2 meses" };
+const etapaDe = d => (d < 0 ? "vencido" : d <= 7 ? "7" : d <= 15 ? "15" : d <= 30 ? "30" : d <= 60 ? "60" : "");
+const cadaTxt = n => ({ 1: "cada mes", 2: "cada 2 meses", 3: "cada 3 meses", 6: "cada 6 meses", 12: "cada año" }[n] || (n ? `cada ${n} meses` : ""));
+const tiempoRestante = d => { const a = Math.abs(d); return a === 0 ? ["Hoy", ""] : a < 14 ? [a, a === 1 ? "día" : "días"] : a < 60 ? [Math.round(a / 7), "sem"] : a < 730 ? [Math.round(a / 30.4), "meses"] : [Math.round(a / 365), "años"]; };
+// Lo que vence en los próximos 60 días o ya venció: trámites de los inmuebles y gastos por pagar.
+function vencimientos() {
+  const hoy = hoyISO(), V = [];
+  for (const o of E.obligaciones || []) {
+    if (o.hecho || !o.vence) continue;
+    const d = diasEntre(hoy, o.vence), et = etapaDe(d);
+    if (et) V.push({ tipo: "oblig", id: o.id, nombre: o.nombre, lugar: plaza(o.plazaId).nombre, plazaId: o.plazaId, vence: o.vence, dias: d, etapa: et, monto: Number(o.monto) || 0, icono: tipoOblig(o.tipo)[1], ir: "#/activo/" + o.plazaId });
+  }
+  for (const g of E.gastos) {
+    if (g.pagado || !g.vence) continue;
+    const d = diasEntre(hoy, g.vence), et = etapaDe(d);
+    if (et) V.push({ tipo: "gasto", id: g.id, nombre: g.concepto, lugar: plaza(g.plazaId).nombre, plazaId: g.plazaId, vence: g.vence, dias: d, etapa: et, monto: Number(g.monto) || 0, icono: iconoCat(g.categoria || g.concepto, categorias("gasto")), ir: "#/gastos" });
+  }
+  return V.sort((a, b) => a.dias - b.dias);
+}
+function chipVenc(plazaId) {
+  const V = vencimientos().filter(v => v.plazaId === plazaId), ven = V.filter(v => v.dias < 0).length, pronto = V.filter(v => v.dias >= 0 && v.dias <= 30).length;
+  return ven ? chip([ven + (ven === 1 ? " vencido" : " vencidos"), "r"]) : pronto ? chip([pronto + " por vencer", "a"]) : "";
+}
+// Tira como la de ba-ul: 60, 30, 15, 7 días y vencido, con el número de cada etapa (✓ si no hay).
+function tiraVencimientos(V = vencimientos()) {
+  return `<a class="tira-venc" href="#/vencimientos" aria-label="Vencimientos: ${V.length}">${[["60", "60 días"], ["30", "30 días"], ["15", "15 días"], ["7", "7 días"], ["vencido", "Vencido"]].map(([k, t]) => {
+    const n = V.filter(v => v.etapa === k).length; return `<span class="tv-p tv-${k}${n ? " con" : ""}"><b>${n || "✓"}</b><small>${t}</small></span>`; }).join("")}</a>`;
+}
+function filaVenc(v) {
+  const [n, u] = tiempoRestante(v.dias);
+  return `<button type="button" class="fila venc-f" onclick="${v.tipo === "oblig" ? `verObligacion('${v.id}')` : `movimiento('gasto','',{id:'${v.id}'})`}">
+    <span class="anillo et-${v.etapa}"><b>${n}</b>${u ? `<small>${u}</small>` : ""}</span>
+    <div><b>${esc(v.nombre)}${v.lugar ? " · " + esc(v.lugar) : ""}</b><small>${v.tipo === "oblig" ? "Activos" : "Gastos"} · ${v.dias < 0 ? "venció" : "vence"} el ${fechaBonita(v.vence)}${v.monto ? " · " + pesos(v.monto) : ""}</small></div></button>`;
+}
+function vVencimientos() {
+  const V = vencimientos(), obs = E.obligaciones || [];
+  pantalla("Vencimientos", V.length ? `${V.length} en los próximos 60 días` : "Nada por vencer", `
+    ${tiraVencimientos(V)}
+    ${ETAPAS.map(([k, titulo]) => { const xs = V.filter(v => v.etapa === k); return xs.length ? `<details class="grupo-al etapa-${k}" open><summary>${titulo} <span class="globo">${xs.length}</span></summary><div class="card">${xs.map(filaVenc).join("")}</div></details>` : ""; }).join("") || '<div class="card vacio">Nada vence en los próximos 60 días</div>'}
+    <button class="btn" onclick="nuevaObligacion('')">${ic("mas")}Agregar predial, luz, agua, licencia…</button>
+    <details class="grupo-al"><summary>Todos los trámites y pagos <span class="globo gris">${obs.length}</span></summary><div class="card">${obs.map(filaObligacion).join("") || '<div class="vacio">Aún no hay. Agrégalos aquí o en cada inmueble (Más › Activos).</div>'}</div></details>
+    <p class="sub" style="font-weight:400">Te avisa a los 60, 30, 15 y 7 días, y cuando ya venció. Al marcar «Ya lo pagué» pide la fecha del siguiente.</p>`, "#/mas");
+}
+function filaObligacion(o) {
+  const d = o.hecho ? 0 : diasEntre(hoyISO(), o.vence), et = o.hecho ? "" : etapaDe(d);
+  const estado = o.hecho ? ["Hecho", "v"] : d < 0 ? ["Vencido", "r"] : et ? [d === 0 ? "Hoy" : `En ${d} ${d === 1 ? "día" : "días"}`, d <= 7 ? "r" : "a"] : ["Al corriente", "v"];
+  return `<button type="button" class="fila cat-fila" onclick="verObligacion('${o.id}')"><span class="giro-ic" aria-hidden="true">${dib(tipoOblig(o.tipo)[1])}</span><div><b>${esc(o.nombre)}</b><small>${esc(plaza(o.plazaId).nombre)} · ${o.hecho ? "hecho " + fechaBonita(o.hecho) : (d < 0 ? "venció " : "vence ") + fechaBonita(o.vence)}${o.cada ? " · " + cadaTxt(o.cada) : ""}${o.monto ? " · " + pesos(o.monto) : ""}</small></div>${chip(estado)}</button>`;
+}
+function nuevaObligacion(plazaId) {
+  hoja(`<p class="sub" style="font-weight:400">¿Qué quieres que te recuerde?</p>
+    <div class="rap-cats">${TIPOS_OBLIG.map(([t, e]) => `<button type="button" class="rap-cat" onclick="editarObligacion('','${plazaId || ""}','${t}')"><span>${dib(e)}</span>${esc(t)}</button>`).join("")}</div>`, "Nuevo recordatorio");
+}
+function editarObligacion(id, plazaId, tipo) {
+  E.obligaciones = E.obligaciones || [];
+  const base = tipoOblig(tipo);
+  const o = E.obligaciones.find(x => x.id === id) || { id: "O" + uid(), plazaId: plazaId || (E.plazas[0] || {}).id, tipo: base[0], nombre: base[0] === "Otro" ? "" : base[0], vence: "", cada: base[2], monto: "", nota: "", pagos: [], nuevo: true };
+  formulario(o.nuevo ? "Nuevo: " + (o.tipo === "Otro" ? "trámite o pago" : o.tipo) : "Editar " + o.nombre, [
+    ["nombre", "¿Qué es?"], ["plaza", "Inmueble", "select", E.plazas.map(p => [p.id, p.nombre])], ["vence", "Vence el", "date"],
+    ["cada", "Se repite", "select", [["0", "Una sola vez"], ["1", "Cada mes"], ["2", "Cada 2 meses"], ["3", "Cada 3 meses"], ["6", "Cada 6 meses"], ["12", "Cada año"]]],
+    ["monto", "Monto aproximado", "number"], ["nota", "Nota (cuenta, medidor, folio…)"]], { ...o, plaza: o.plazaId, cada: String(o.cada || 0) }, d => {
+    if (!String(d.nombre || "").trim()) { alert("Escribe qué es."); return false; }
+    if (!d.vence) { alert("Pon la fecha en que vence."); return false; }
+    Object.assign(o, { nombre: d.nombre.trim(), plazaId: d.plaza, vence: d.vence, cada: Number(d.cada) || 0, monto: d.monto === "" ? "" : Number(d.monto) || 0, nota: d.nota || "" });
+    delete o.hecho;
+    if (o.nuevo) { delete o.nuevo; E.obligaciones.push(o); }
+  });
+}
+function verObligacion(id) {
+  const o = (E.obligaciones || []).find(x => x.id === id); if (!o) return;
+  hoja(`<div class="dato"><span>Inmueble</span>${esc(plaza(o.plazaId).nombre)}</div>
+    <div class="dato"><span>${o.hecho ? "Hecho" : "Vence"}</span>${fechaBonita(o.hecho || o.vence)}</div>
+    ${o.cada ? `<div class="dato"><span>Se repite</span>${cadaTxt(o.cada)}</div>` : ""}
+    ${o.monto ? `<div class="dato"><span>Monto aproximado</span>${pesos(o.monto)}</div>` : ""}
+    ${o.nota ? `<div class="dato"><span>Nota</span>${esc(o.nota)}</div>` : ""}
+    ${(o.pagos || []).length ? `<div class="sub">Pagos</div>${o.pagos.slice().reverse().map(a => `<div class="dato"><span>${fechaBonita(a.fecha)}</span>${pesos(a.monto)}</div>`).join("")}` : ""}
+    ${o.hecho ? "" : `<button class="btn" onclick="pagarObligacion('${o.id}')">✓ Ya lo pagué</button>`}
+    <div class="dos"><button class="btn sec" onclick="editarObligacion('${o.id}')">Editar</button><button class="btn sec" onclick="borrarObligacion('${o.id}')">Borrar</button></div>`, `${o.nombre} · ${plaza(o.plazaId).nombre}`);
+}
+// Al pagar: se anota el pago, se pide la fecha del siguiente y, si quiere, va a Gastos (y así al reporte).
+function pagarObligacion(id) {
+  const o = (E.obligaciones || []).find(x => x.id === id); if (!o) return;
+  const sig = o.cada ? sumarMesesFecha(o.vence, o.cada) : "";
+  hoja(`<form id="fpo" class="rapido">
+    <input id="rmonto" class="rap-monto" name="monto" type="text" inputmode="decimal" placeholder="$0" autocomplete="off" aria-label="Cuánto pagaste" value="${o.monto ? esc(o.monto) : ""}">
+    <label>Fecha de pago<input name="fecha" type="date" value="${hoyISO()}"></label>
+    ${o.cada ? `<label>Siguiente vencimiento<input name="sig" type="date" value="${sig}"></label>` : ""}
+    <label class="chk-l"><input type="checkbox" name="gasto" checked>Anotarlo también en Gastos (sale en el reporte)</label>
+    <button class="btn">Guardar</button></form>`, `${o.nombre} · pagado`);
+  $("#fpo").onsubmit = async ev => {
+    ev.preventDefault();
+    const d = Object.fromEntries(new FormData(ev.target)), monto = Number(String(d.monto || "").replace(/[^\d.]/g, "")) || 0, fecha = d.fecha || hoyISO();
+    if (o.cada && !d.sig) return alert("Pon la fecha del siguiente vencimiento.");
+    (o.pagos = o.pagos || []).push({ fecha, monto });
+    if (o.cada) o.vence = d.sig; else o.hecho = fecha;
+    if (d.gasto && monto) E.gastos.push({ id: "G" + uid(), concepto: o.nombre, categoria: o.tipo === "Otro" ? o.nombre : o.tipo, plazaId: o.plazaId, monto, nota: "", vence: "", fecha, pagado: true });
+    await guardar(); cerrarHoja(); render();
+  };
+}
+async function borrarObligacion(id) {
+  if (!confirm("¿Borrar este recordatorio y sus pagos? Lo que ya se anotó en Gastos se queda.")) return;
+  E.obligaciones = (E.obligaciones || []).filter(x => x.id !== id);
+  await guardar(); cerrarHoja(); render();
+}
+// Desde el aviso: «Ya lo pagué».
+async function pagarVencimiento(i) {
+  const x = ALERTAS_MOSTRADAS[i], v = x && x[6]; if (!v) return;
+  if (v.tipo === "oblig") return pagarObligacion(v.id);
+  const g = E.gastos.find(y => y.id === v.id); if (!g) return;
+  if (!confirm(`¿Marcar «${g.concepto}» como pagado hoy?`)) return;
+  g.pagado = true; g.fecha = hoyISO();
+  await guardar(); cerrarHoja(); render();
 }
 function editarMunicipio(i) {
   const m = E.ajustes.municipios[i] || { nombre: "", oficina: "Dirección de Padrón y Licencias", telefono: "", pagina: "", formato: "" };
@@ -2330,6 +2845,10 @@ function ubicacionFoto(id) {
   if (p) { const c = E.contratos.find(x => x.id === p.contratoId); return [[SUB.pagos, p.mes], `${c ? c.inquilino.nombre + " " + local(c.localId).numero : "Pago"} ${p.fecha}.jpg`]; }
   const i = (E.ajustes.inePropietaria || []).indexOf(id);
   if (i >= 0) return [[SUB.propietaria], `INE ${i + 1}.jpg`];
+  for (const p of E.plazas) for (const [campo, tipo] of [["plano", "Plano"], ["fotos", "Foto"]]) {
+    const k = (p[campo] || []).indexOf(id);
+    if (k >= 0) return [[SUB.locales, p.nombre, "Activo"], `${tipo} ${k + 1}${id[0] === "D" ? ".pdf" : ".jpg"}`];
+  }
   return [[SUB.otras], id + ".jpg"];
 }
 function programarSync() {
@@ -2498,7 +3017,7 @@ const cierreVista = mes => cierreGuardado(mes) || cierreDe(mes);
 async function cerrarMes(mes) {
   const d = cierreDe(mes);
   if (!confirm(`¿Cerrar ${nombreMes(mes)}?\n\nIngresos: ${pesos(d.ingresos)}\nGastos: ${pesos(d.gastos)}\nReparaciones: ${pesos(d.reparaciones)}\nUtilidad: ${pesos(d.utilidad)}\nFalta cobrar: ${pesos(d.falta)}\n\nSe guarda una copia de estas cuentas. Después se puede reabrir.`)) return;
-  E.cierres[mes] = { ...d, cerradoEn: new Date().toISOString() };
+  E.cierres[mes] = { ...d, reporte: reporteDe(periodoDe(mes)), cerradoEn: new Date().toISOString() };
   await guardar(); render();
 }
 async function reabrirMes(mes) {
@@ -2506,33 +3025,9 @@ async function reabrirMes(mes) {
   delete E.cierres[mes];
   await guardar(); render();
 }
-function cierreCSV(d) {
-  const filas = [[`Cierre ${nombreMes(d.mes)}`], [], ["RESUMEN"], ["Ingresos (pagos recibidos)", d.ingresos], ["Gastos pagados", d.gastos], ["Reparaciones", d.reparaciones], ["Utilidad", d.utilidad], [],
-    ["RENTAS DEL MES"], ["Local", "Inquilino", "Renta", "Recargo", "Total", "Pagado", "Saldo", "Estado"], ...d.rentas.map(r => [r.local, r.inquilino, r.renta, r.recargo, r.total, r.pagado, r.saldo, r.estado]),
-    ["Total esperado", "", "", "", d.esperado, d.cobradoRentas, d.falta, ""], [],
-    ["PAGOS RECIBIDOS"], ["Fecha", "Local", "Inquilino", "Renta de", "Monto", "Forma"], ...d.pagos.map(p => [p.fecha, p.local, p.inquilino, p.mesRenta, p.monto, p.forma]), [],
-    ["GASTOS"], ["Fecha", "Concepto", "Plaza", "Monto"], ...d.gastosLista.map(g => [g.fecha, g.concepto, g.plaza, g.monto]), [],
-    ["REPARACIONES"], ["Fecha", "Trabajo", "Local", "Costo"], ...d.reparacionesLista.map(r => [r.fecha, r.titulo, r.local, r.costo]), [],
-    ...(d.historico ? [["COBRADO SEGÚN EL EXCEL"], ["Plaza", "Concepto", "Monto", "Nota"], ...d.historico.ingresos.map(x => [x.plaza, x.concepto, x.monto, x.nota]), ["GASTOS SEGÚN EL EXCEL"], ...d.historico.gastos.map(g => ["", g.concepto, g.monto, g.nota]), []] : []),
-    ["GASTOS PERSONALES"], ["Concepto", "Monto", "Nota"], ...(d.personalesLista || []).map(g => [g.concepto, g.monto, g.nota]), ["Total personales", d.personales || 0], ["Queda por entregar", d.porEntregar ?? d.utilidad]];
-  return csv(filas);
-}
-function exportarCierreCSV(mes) {
-  const d = cierreVista(mes);
-  compartirArchivo(new File([cierreCSV(d)], `Cierre ${mes}.csv`, { type: "text/csv" }), "Cierre " + nombreMes(mes));
-}
-function exportarCierrePDF(mes) {
-  const d = cierreVista(mes);
-  const L = [`Ingresos (pagos recibidos): ${pesos(d.ingresos)}`, `Gastos pagados: ${pesos(d.gastos)}`, `Reparaciones: ${pesos(d.reparaciones)}`, `Utilidad: ${pesos(d.utilidad)}`, "",
-    "RENTAS DEL MES", `Esperado: ${pesos(d.esperado)} · Cobrado: ${pesos(d.cobradoRentas)} · Falta: ${pesos(d.falta)}`, ...d.rentas.map(r => `• ${r.local} · ${r.inquilino}: total ${pesos(r.total)}, pagado ${pesos(r.pagado)}, saldo ${pesos(r.saldo)} (${r.estado})`), "",
-    "PAGOS RECIBIDOS", ...(d.pagos.length ? d.pagos.map(p => `• ${fechaBonita(p.fecha)} · ${p.local} · ${p.inquilino} · ${pesos(p.monto)} (${p.forma})`) : ["Ninguno"]), "",
-    "GASTOS", ...(d.gastosLista.length ? d.gastosLista.map(g => `• ${fechaBonita(g.fecha)} · ${g.concepto} · ${g.plaza} · ${pesos(g.monto)}`) : ["Ninguno"]), "",
-    "REPARACIONES", ...(d.reparacionesLista.length ? d.reparacionesLista.map(r => `• ${fechaBonita(r.fecha)} · ${r.titulo} · ${r.local} · ${pesos(r.costo)}`) : ["Ninguna"]), "",
-    ...(d.historico ? ["COBRADO SEGÚN EL EXCEL", ...d.historico.ingresos.map(x => `• ${x.plaza} · ${x.concepto}: ${pesos(x.monto)}${x.nota ? " (" + x.nota + ")" : ""}`), ...d.historico.gastos.map(g => `• Gasto: ${g.concepto} ${pesos(g.monto)}`), ""] : []),
-    "GASTOS PERSONALES", ...((d.personalesLista || []).length ? d.personalesLista.map(g => `• ${g.concepto} · ${pesos(g.monto)}`) : ["Ninguno"]), `Total personales: ${pesos(d.personales || 0)}`, `Queda por entregar: ${pesos(d.porEntregar ?? d.utilidad)}`];
-  const f = pdf("Cierre de " + nombreMes(mes), L.join("\n"), `Cierre ${mes}.pdf`);
-  if (f) compartirArchivo(f, "Cierre " + nombreMes(mes));
-}
+// El cierre se descarga con el formato de la hoja de Sandra (Sergio, 28 nov 2026). Si el mes está cerrado, sale la copia guardada.
+function exportarCierreCSV(mes) { reporteArchivo("csv", reporteVivo(periodoDe(mes))); }
+function exportarCierrePDF(mes) { reporteArchivo("pdf", reporteVivo(periodoDe(mes))); }
 function vCierre(arg) {
   const mes = /^\d{4}-\d{2}$/.test(arg || "") ? arg : sumarMeses(mesActual(), -1);
   const cerrado = cierreGuardado(mes), d = cierreVista(mes);
@@ -2553,12 +3048,13 @@ function vCierre(arg) {
     <div class="card">${d.pagos.length ? d.pagos.map(p => `<div class="fila"><div><b>${esc(p.inquilino)}</b><small>${fechaBonita(p.fecha)} · ${esc(p.local)} · ${esc(p.forma)}</small></div><span>${pesos(p.monto)}</span></div>`).join("") : '<div class="vacio">Sin pagos</div>'}</div>
     ${d.historico ? `<h2>Cobrado según el Excel (${d.historico.ingresos.length})</h2><div class="card">${d.historico.ingresos.map(x => `<div class="fila"><div><b>${esc(x.concepto)}</b><small>${esc(x.plaza)}${x.nota ? " · " + esc(x.nota) : ""}</small></div><span>${x.monto ? pesos(x.monto) : chip(["Sin pago", "a"])}</span></div>`).join("")}${d.historico.entregado ? `<div class="dato"><span>Entregado según el Excel</span><b>${pesos(d.historico.entregado)}</b></div>` : ""}</div>` : ""}
     <h2>Gastos de los locales y reparaciones</h2>
-    <div class="card">${[...d.gastosLista.map(g => ({ t: g.concepto, s: `${g.plaza} · ${fechaBonita(g.fecha)}`, m: g.monto })), ...d.reparacionesLista.map(r => ({ t: r.titulo, s: `${r.local} · ${fechaBonita(r.fecha)}`, m: r.costo }))].concat((d.historico ? d.historico.gastos : []).map(g => `<div class="fila"><div><b>${esc(g.concepto)}</b><small>Del Excel${g.nota ? " · " + esc(g.nota) : ""}</small></div><span>${pesos(g.monto)}</span></div>`)).map(x => typeof x === "string" ? x : `<div class="fila"><div><b>${esc(x.t)}</b><small>${esc(x.s)}</small></div><span>${pesos(x.m)}</span></div>`).join("") || '<div class="vacio">Sin gastos</div>'}</div>
+    <div class="card">${[...d.gastosLista.map(g => ({ t: g.concepto, s: [g.plaza, fechaBonita(g.fecha)].filter(Boolean).join(" · "), m: g.monto })), ...d.reparacionesLista.map(r => ({ t: r.titulo, s: `${r.local} · ${fechaBonita(r.fecha)}`, m: r.costo }))].concat((d.historico ? d.historico.gastos : []).map(g => `<div class="fila"><div><b>${esc(g.concepto)}</b><small>Del Excel${g.nota ? " · " + esc(g.nota) : ""}</small></div><span>${pesos(g.monto)}</span></div>`)).map(x => typeof x === "string" ? x : `<div class="fila"><div><b>${esc(x.t)}</b><small>${esc(x.s)}</small></div><span>${pesos(x.m)}</span></div>`).join("") || '<div class="vacio">Sin gastos</div>'}</div>
     <h2>Gastos personales (${(d.personalesLista || []).length})</h2>
     <div class="card">${(d.personalesLista || []).map(g => `<div class="fila"><div><b>${esc(g.concepto)}</b>${g.nota ? `<small>${esc(g.nota)}</small>` : ""}</div><span>${pesos(g.monto)}</span></div>`).join("") || '<div class="vacio">Sin gastos personales</div>'}
       <div class="dato"><span>Total personales</span><b>${pesos(d.personales || 0)}</b></div><div class="dato"><span>Queda por entregar</span><b>${pesos(d.porEntregar ?? d.utilidad)}</b></div>
       <a class="btn sec chico" href="#/personales/${mes}">Ver o agregar gastos personales</a></div>
     ${cerrado ? `<button class="btn sec" onclick="reabrirMes('${mes}')">${ic("ajustes")}Reabrir el mes</button>` : `<button class="btn" onclick="cerrarMes('${mes}')">${ic("pdf")}Cerrar el mes</button>`}
+    <a class="btn sec" href="#/reporte/${mes}">${ic("gasto")}Ver como la hoja de Sandra</a>
     <button class="btn sec" onclick="exportarCierrePDF('${mes}')">${ic("pdf")}PDF del cierre</button>
     <button class="btn sec" onclick="exportarCierreCSV('${mes}')">${ic("gasto")}Excel (CSV) del cierre</button>
     <p class="sub" style="font-weight:400">Ingresos = pagos recibidos en el mes. Al cerrar se guarda una copia que no cambia aunque después edites pagos de ese mes.</p>`, "#/mas");
@@ -2681,6 +3177,7 @@ function notaVoz(texto, quitar) {
   return s ? s[0].toUpperCase() + s.slice(1) : "";
 }
 const RUTAS_VOZ = [
+  [/calificacion|moroso|puntual/, () => "#/calificacion"], [/vencimiento|cumplimiento/, () => "#/vencimientos"], [/activo|inmueble/, () => "#/activos"],
   [/recordatorio|recuerdale|recordar/, () => "#/recordatorios"], [/calendario/, () => "#/calendario"], [/cierre/, () => "#/cierre/" + mesActual()],
   [/gastos? personal/, () => "#/personales/" + mesActual()], [/prestamo|deuda/, () => "#/prestamos"], [/categoria/, () => "#/categorias/gasto"],
   [/gasto/, () => "#/gastos"], [/aviso|pendiente|campana/, () => "#/avisos"], [/vacio|disponible/, () => "#/vacios"],
@@ -2755,7 +3252,8 @@ function interpretarVoz(texto) {
   } else if (r.contratos.length) {
     if (gastoV && !recibio) { r.tipo = "gasto"; r.plazaId = (locs[0] || local(r.contratos[0].localId)).plazaId; if (cg.s) { r.cat = cg.n; cg.ws.forEach(w => quitar.add(w)); } }
     else r.tipo = "pago";
-  } else if (cp.todo && !cg.todo) { r.tipo = "personal"; r.cat = cp.n; cp.ws.forEach(w => quitar.add(w)); }
+  } else if (/ (gasto|gastos) /.test(t)) { r.tipo = "gasto"; if (cg.s) { r.cat = cg.n; cg.ws.forEach(w => quitar.add(w)); } } // Sandra, 27 nov 2026: «cuando le digo gasto, me lo manda en personal»
+  else if (cp.todo && !cg.todo) { r.tipo = "personal"; r.cat = cp.n; cp.ws.forEach(w => quitar.add(w)); }
   else if (cg.s || gastoV) { r.tipo = "gasto"; if (cg.s) { r.cat = cg.n; cg.ws.forEach(w => quitar.add(w)); } }
   else if (cp.s) { r.tipo = "personal"; r.cat = cp.n; cp.ws.forEach(w => quitar.add(w)); }
   else if (/ (pago|pagaron|cobre|cobramos|renta|rentas|abono|abonaron|deposito|depositaron|transfirio) /.test(t)) r.tipo = "pago";
@@ -2778,8 +3276,7 @@ function acomodarVoz(r) {
   if (r.tipo === "ir") { cerrarHoja(); if (location.hash === r.ruta) render(); else location.hash = r.ruta; return; }
   if (r.tipo === "pago") return r.contratos.length === 1 ? pagoVoz(r.contratos[0].id, r) : elegirInquilinoVoz(r);
   if (["gasto", "personal", "prestamo"].includes(r.tipo)) {
-    if (r.tipo === "gasto" && r.plazaId) rapido.plaza = r.plazaId;
-    movimiento(r.tipo, r.cat);
+    movimiento(r.tipo, r.cat, r.tipo === "gasto" && r.plazaId ? { plazaId: r.plazaId } : {});
     if (r.monto) { $("#rmonto").value = r.monto; $("#rmonto").dispatchEvent(new Event("input")); }
     if (r.nota) $("#fr2 [name=nota]").value = r.nota;
     $("#hoja-cuerpo").insertAdjacentHTML("afterbegin", oidoVoz(r));
@@ -2815,11 +3312,12 @@ function render() {
   const vistas = {
     inicio: vInicio, locales: () => vLocales(false), vacios: () => vLocales(true), local: () => vLocal(arg),
     pagos: () => vPagos(arg), rentar: () => vRentar(arg, q.has("existente")), gastos: vGastos, reporte: () => vReporte(arg),
-    banco: vBanco, respaldo: vRespaldo, drive: vDrive, calendario: () => vCalendario(arg), cierre: () => vCierre(arg), mas: vMas, ajustes: vAjustes, plazas: vPlazas,
+    banco: vBanco, respaldo: vRespaldo, drive: vDrive, calendario: () => vCalendario(arg), cierre: () => vCierre(arg), mas: vMas, ajustes: vAjustes, plazas: vActivos,
+    activos: vActivos, activo: () => vActivo(arg), vencimientos: vVencimientos, calificacion: vCalificacion,
     avisos: vAvisos, personales: () => vPersonales(arg), prestamos: vPrestamos, categorias: () => vCategorias(arg), recordatorios: () => vRecordatorios(arg),
   };
   (vistas[ruta] || vInicio)();
-  const tab = { local: "locales", vacios: "inicio", rentar: "locales", gastos: "mas", reporte: "mas", banco: "mas", respaldo: "mas", drive: "mas", calendario: "pagos", cierre: "mas", ajustes: "mas", plazas: "mas", avisos: "inicio", personales: "mas", prestamos: "mas", categorias: "mas", recordatorios: "pagos" }[ruta] || ruta || "inicio";
+  const tab = { local: "locales", vacios: "inicio", rentar: "locales", gastos: "mas", reporte: "mas", banco: "mas", respaldo: "mas", drive: "mas", calendario: "pagos", cierre: "mas", ajustes: "mas", plazas: "mas", avisos: "inicio", personales: "mas", prestamos: "mas", categorias: "mas", recordatorios: "pagos", activos: "mas", activo: "mas", vencimientos: "mas", calificacion: "mas" }[ruta] || ruta || "inicio";
   const mic = document.getElementById("mic"); if (mic) mic.style.display = ruta === "" || ruta === "inicio" ? "none" : "";
   pintarCampana();
   document.querySelectorAll("nav a").forEach(a => a.classList.toggle("on", a.dataset.t === tab));
