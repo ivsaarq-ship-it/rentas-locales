@@ -81,6 +81,8 @@ function migrar(e) {
   if (!e.prestamos) e.prestamos = [];
   if (!e.categorias) e.categorias = {};
   if (!e.recordados) e.recordados = {};
+  if (!Array.isArray(e.misEmojis)) e.misEmojis = [];
+  if (!e.alertasHechas) e.alertasHechas = {};
   // Sergio, 27 nov 2026: «en diciembre … empieza a cobrarle a todos los inquilinos». Lo de antes quedó en el Excel.
   if (!a.cobroDic26) {
     for (const c of e.contratos) {
@@ -258,8 +260,8 @@ function estadoLocal(l) {
 }
 
 // Todo lo que necesita atención, ordenado: rojo primero.
-function alertas() {
-  const A = [], sinDatos = [];
+function alertasTodas() {
+  const A = [], sinDatos = [], VEN = [], EXP = [];
   const hoy = hoyISO();
   for (const l of E.locales) {
     const n = nombreLocal(l);
@@ -270,12 +272,21 @@ function alertas() {
     const at = atrasos(c);
     if (at.length) A.push(["r", `Renta atrasada · ${pesos(at.reduce((s, x) => s + x.saldo, 0))}`, `${n} · ${c.inquilino.nombre} · ${at.length} ${at.length > 1 ? "meses" : "mes"}`, ir, [c.id, "atraso"]]);
     const fin = finC(c), dias = diasEntre(hoy, fin);
-    if (dias < 0) A.push(["r", "Contrato vencido", `${n} · venció ${fechaBonita(fin)}`, ir, [c.id, "renovar"]]);
+    if (dias < 0) VEN.push({ c, l, n, ir, fin });
     else if (dias <= E.ajustes.avisoRenovacion) A.push(["a", `Contrato vence en ${dias} días`, `${n} · renta sugerida ${pesos(rentaSugerida(c))}`, ir, [c.id, "renovar"]]);
     const f = expedienteFaltan(c);
-    if (f.length) A.push(["a", "Expediente incompleto", `${n} · falta: ${f.map(d => d.nombre.replace(/ del (inquilino|fiador)/, "")).slice(0, 2).join(", ")}${f.length > 2 ? "…" : ""}`, ir, docsQuePide(c).length ? [c.id, "documentos"] : null]);
+    if (f.length) EXP.push(["a", "Expediente incompleto", `${n} · falta: ${f.map(d => d.nombre.replace(/ del (inquilino|fiador)/, "")).slice(0, 2).join(", ")}${f.length > 2 ? "…" : ""}`, ir, docsQuePide(c).length ? [c.id, "documentos"] : null]);
     if (ineVencida(c)) A.push(["r", "INE vencida", n, ir, [c.id, "ine"]]);
   }
+  // Un inquilino con varios locales vencidos sale en un solo aviso (p. ej. 124-B y 125-B).
+  const porInquilino = {};
+  for (const v of VEN) (porInquilino[v.c.inquilino.nombre] ||= []).push(v);
+  for (const grupo of Object.values(porInquilino)) {
+    const v = grupo[0], pls = [...new Set(grupo.map(x => plaza(x.l.plazaId).nombre))];
+    const det = pls.length === 1 ? `${pls[0]} ${grupo.map(x => x.l.numero).join(" y ")}` : grupo.map(x => x.n).join(" y ");
+    A.push(["r", "Contrato vencido", `${det} · venció ${fechaBonita(v.fin)}`, v.ir, [v.c.id, "renovar"]]);
+  }
+  A.push(...EXP);
   { const d = new Date().getDate(), m = mesParaRecordar(), pr = (d >= 25 || d <= 10) ? porRecordar(m) : [];
     if (pr.length) A.unshift(["a", `Manda el recordatorio de renta de ${MESES[Number(m.slice(5)) - 1]}`, `${pr.length} ${pr.length === 1 ? "inquilino" : "inquilinos"} · un toque por cada uno`, "#/recordatorios/" + m]); }
   for (const g of E.gastos) {
@@ -292,12 +303,19 @@ function alertas() {
     else if (!ultima || diasEntre(ultima.slice(0, 10), hoy) > 7) A.unshift(["a", "Revisa tu Google Drive", "Hace más de una semana que no se conecta", "#/drive"]);
   }
   else if (!driveConectado() && (!E.ultimoRespaldo || diasEntre(E.ultimoRespaldo, hoy) > 7)) A.push(["a", "Haz tu respaldo semanal", E.ultimoRespaldo ? "Último: " + fechaBonita(E.ultimoRespaldo) : "Aún no tienes respaldo", "#/respaldo"]);
+  // Cosas que no cuadran y avisos manuales (antes en la campana): ahora van en la misma lista.
+  for (const x of avisos().I) A.push([x.t || "a", x.titulo, x.det, x.ir || "#/avisos"]);
   A.sort((a, b) => (a[0] === b[0] ? 0 : a[0] === "r" ? -1 : 1));
   // El aviso de Drive siempre arriba
   const i = A.findIndex(x => /Drive/.test(x[1]));
   if (i > 0) A.unshift(A.splice(i, 1)[0]);
   return A;
 }
+// Una sola lista para Inicio, Avisos y la campana. Lo que Sandra oculta no sale hasta que cambie el aviso (p. ej. otro monto).
+const claveAlerta = x => (x[1] + " " + x[2]).replace(/[\d,.$]+/g, "#");
+const alertasFijas = x => /#\/(drive|respaldo)/.test(x[3]);
+function alertas() { const h = E.alertasHechas || {}; return alertasTodas().filter(x => alertasFijas(x) || !h[claveAlerta(x)]); }
+function alertasOcultas() { const h = E.alertasHechas || {}; return alertasTodas().filter(x => !alertasFijas(x) && h[claveAlerta(x)]); }
 // Avisos de arriba (campana con número rojo): contratos vencidos o por vencer e incongruencias.
 function avisos() {
   const hoy = hoyISO(), V = [], I = [];
@@ -313,7 +331,7 @@ function avisos() {
 }
 function pintarCampana() {
   const b = document.getElementById("campana"); if (!b || !E) return;
-  const n = avisos().total;
+  const n = alertas().length;
   b.querySelector(".badge").textContent = n > 99 ? "99+" : n;
   b.querySelector(".badge").style.display = n ? "" : "none";
   b.setAttribute("aria-label", n ? `Avisos: ${n}` : "Avisos: ninguno");
@@ -323,15 +341,50 @@ async function revisarAviso(id) {
   else { const x = E.avisos.find(a => a.id === id); if (!x) return; x.revisado = hoyISO(); }
   await guardar(); render();
 }
+let ALERTAS_MOSTRADAS = [], OCULTAS_MOSTRADAS = [];
+// Una fila de aviso: abre la ficha; el ⋮ marca como hecha o borra; el verde manda WhatsApp.
+function filaAlerta(x, i) {
+  const [t, tit, det, ir, wa] = x;
+  const aviso = `<a class="al ${t}" href="${ir}"><span class="ic">${ic(iconoAlerta(tit))}</span><div>${esc(tit)}<em>${esc(det)}</em></div>${ic("flecha")}</a>`;
+  const mas = alertasFijas(x) ? "" : `<button class="al-wa al-mas" onclick="menuAlerta(${i})" aria-label="Opciones: marcar como hecha o borrar">⋮</button>`;
+  return `<div class="al-fila">${aviso}${wa ? `<button class="al-wa" onclick="avisoWA('${wa[0]}','${wa[1]}')" aria-label="Avisar por WhatsApp: ${esc(tit)}">${ic("wa")}</button>` : ""}${mas}</div>`;
+}
+function listaAlertas(rows) {
+  ALERTAS_MOSTRADAS = rows;
+  const todas = rows.map((x, i) => [x, i]);
+  const exp = todas.filter(([x]) => x[1] === "Expediente incompleto"), resto = todas.filter(([x]) => x[1] !== "Expediente incompleto");
+  const ocultas = alertasOcultas().length;
+  return `${resto.map(([x, i]) => filaAlerta(x, i)).join("")}
+    ${exp.length ? `<details class="grupo-al"><summary>Expedientes incompletos (${exp.length})</summary>${exp.map(([x, i]) => filaAlerta(x, i)).join("")}</details>` : ""}
+    ${rows.length ? "" : '<div class="card vacio">Todo en orden</div>'}
+    ${ocultas ? `<button class="btn sec chico" onclick="verOcultas()">Ocultas (${ocultas})</button>` : ""}`;
+}
 function vAvisos() {
-  const { V, I } = avisos();
-  const fila = x => `<div class="al-fila"><a class="al ${x.t}" href="${x.ir}"><span class="ic">${ic(/ontrato/.test(x.titulo) ? "cal" : "alerta")}</span><div>${esc(x.titulo)}<em>${esc(x.det)}</em></div>${ic("flecha")}</a>${x.id ? `<button class="al-wa" onclick="revisarAviso('${x.id}')" aria-label="Ya lo revisé: ${esc(x.titulo)}">✓</button>` : ""}</div>`;
-  const rev = (E.avisos || []).filter(x => x.revisado);
-  pantalla("Avisos", V.length + I.length ? `${V.length + I.length} por revisar` : "Todo en orden", `
-    <h2>Contratos vencidos o por vencer (${V.length})</h2>${V.length ? V.map(fila).join("") : '<div class="card vacio">Ninguno</div>'}
-    <h2>Cosas que no cuadran (${I.length})</h2>${I.length ? I.map(fila).join("") : '<div class="card vacio">Ninguna</div>'}
-    <p class="sub" style="font-weight:400">Toca ✓ cuando ya lo revisaste y se quita de la cuenta.</p>
+  const A = alertas(), rev = (E.avisos || []).filter(x => x.revisado);
+  pantalla("Avisos", A.length ? `${A.length} por revisar` : "Todo en orden", `${listaAlertas(A)}
     ${rev.length ? `<h2>Ya revisados (${rev.length})</h2><div class="card">${rev.map(x => `<div class="fila"><div>${esc(x.titulo)}<small>${esc(x.detalle)} · revisado ${fechaBonita(x.revisado)}</small></div></div>`).join("")}</div>` : ""}`, "#/inicio");
+}
+function menuAlerta(i) {
+  const x = ALERTAS_MOSTRADAS[i]; if (!x) return;
+  hoja(`<p class="sub" style="font-weight:400">${esc(x[1])} · ${esc(x[2])}</p>
+    <button class="btn" onclick="ocultarAlerta(${i},'hecha')">✓ Marcar como hecha</button>
+    <button class="btn peligro" onclick="ocultarAlerta(${i},'borrada')">🗑️ Borrar este aviso</button>
+    <button class="btn sec" onclick="cerrarHoja()">Cancelar</button>`, "Aviso");
+}
+async function ocultarAlerta(i, motivo) {
+  const x = ALERTAS_MOSTRADAS[i]; if (!x) return;
+  E.alertasHechas = E.alertasHechas || {};
+  E.alertasHechas[claveAlerta(x)] = { motivo, dia: hoyISO() };
+  await guardar(); cerrarHoja(); render();
+}
+function verOcultas() {
+  OCULTAS_MOSTRADAS = alertasOcultas();
+  hoja(`<p class="sub" style="font-weight:400">Ya los quitaste. «Volver a mostrar» los regresa.</p>` + (OCULTAS_MOSTRADAS.map((x, j) => `<div class="fila"><div><b>${esc(x[1])}</b><small>${esc(x[2])} · ${E.alertasHechas[claveAlerta(x)].motivo}</small></div><button class="btn sec chico" onclick="restaurarOculta(${j})">Volver a mostrar</button></div>`).join("") || '<div class="vacio">No hay ocultos</div>'), "Avisos ocultos");
+}
+async function restaurarOculta(j) {
+  const x = OCULTAS_MOSTRADAS[j]; if (!x) return;
+  delete E.alertasHechas[claveAlerta(x)];
+  await guardar(); cerrarHoja(); render();
 }
 function iconoAlerta(t) {
   if (/licencia/i.test(t)) return "doc";
@@ -361,15 +414,28 @@ function comprimir(file, max = 1400, calidad = 0.72) {
     img.src = URL.createObjectURL(file);
   });
 }
+// Archivos que Sandra arrastró a la computadora sobre una casilla: se usan en vez de abrir el selector (28 nov 2026).
+let arrastrados = null;
+const MAX_PDF = 10 * 1024 * 1024;
+// Foto: se comprime. PDF: se guarda tal cual, con id que empieza con «D».
+async function guardarArchivo(f) {
+  if (f.type === "application/pdf") {
+    if (f.size > MAX_PDF) { alert(`«${f.name}» pesa más de 10 MB. Mándalo más chico.`); return ""; }
+    const id = "D" + uid(); await ponerFoto(id, f); return id;
+  }
+  const id = "F" + uid(); await ponerFoto(id, await comprimir(f)); return id;
+}
 function pedirFotos(multiple = true) {
   return new Promise(ok => {
-    const i = document.createElement("input");
-    i.type = "file"; i.accept = "image/*"; i.multiple = multiple;
-    i.onchange = async () => {
+    const tomar = async archivos => {
       const ids = [];
-      for (const f of i.files) { const id = "F" + uid(); await ponerFoto(id, await comprimir(f)); ids.push(id); }
+      for (const f of archivos) { const id = await guardarArchivo(f); if (id) ids.push(id); }
       ok(ids);
     };
+    if (arrastrados) { const a = arrastrados; arrastrados = null; return tomar(multiple ? a : a.slice(0, 1)); }
+    const i = document.createElement("input");
+    i.type = "file"; i.accept = "image/*,application/pdf"; i.multiple = multiple;
+    i.onchange = () => tomar([...i.files]);
     i.click();
   });
 }
@@ -385,15 +451,15 @@ function casillasINE(x, accion) {
   const una = (lado, et) => {
     const id = x && x[lado];
     return `<button class="ine-casilla${id ? " llena" : ""}" onclick="${accion}('${lado}')" aria-label="${id ? "Cambiar" : "Subir"} ${et.toLowerCase()} de la INE">
-      ${id ? `<img class="mini" data-foto="${id}" alt="${et} de la INE">` : ic("foto")}<span>${et}</span></button>`;
+      ${id ? (id[0] === "D" ? `<span class="mini pdf-tile">PDF</span>` : `<img class="mini" data-foto="${id}" alt="${et} de la INE">`) : ic("foto")}<span>${et}</span></button>`;
   };
   return `<div class="ine-casillas">${una("frente", "Frente")}${una("vuelta", "Vuelta")}</div>`;
 }
 // Pone la foto en su casilla. Si trae los dos lados, la separa; si es del otro lado, la cambia de casilla.
 async function acomodarINE(x, lado, blob, avance = () => {}) {
   let sep = { lado: "" };
-  try { sep = await separarINE(blob, avance); } catch (e) { /* sin lector (sin internet): se queda donde la puso */ }
-  const guarda = async b => { const id = "F" + uid(); await ponerFoto(id, b); return id; };
+  try { if (blob.type !== "application/pdf") sep = await separarINE(blob, avance); } catch (e) { /* sin lector (sin internet): se queda donde la puso */ }
+  const guarda = async b => { const id = (b.type === "application/pdf" ? "D" : "F") + uid(); await ponerFoto(id, b); return id; };
   if (sep.lado === "ambos") { x.frente = await guarda(sep.frente); x.vuelta = await guarda(sep.vuelta); }
   else {
     const otro = lado === "frente" ? "vuelta" : "frente";
@@ -406,12 +472,30 @@ async function acomodarINE(x, lado, blob, avance = () => {}) {
 }
 async function pedirUnaFoto() {
   return new Promise(ok => {
+    const tomar = async f => ok(f ? (f.type === "application/pdf" ? f : await comprimir(f)) : null);
+    if (arrastrados) { const a = arrastrados; arrastrados = null; return tomar(a[0]); }
     const i = document.createElement("input");
-    i.type = "file"; i.accept = "image/*";
-    i.onchange = async () => ok(i.files[0] ? await comprimir(i.files[0], 2400, 0.85) : null);
+    i.type = "file"; i.accept = "image/*,application/pdf";
+    i.onchange = () => tomar(i.files[0]);
     i.click();
   });
 }
+// Escritorio: arrastrar una foto o un PDF a la casilla de un documento. Fuera de una casilla, el archivo no abre la página.
+const casillaDe = e => {
+  const t = e.target instanceof Element ? e.target : null; if (!t) return null;
+  const c = t.closest(".mas-foto, .ine-casilla"); if (c) return c;
+  const d = t.closest(".doc"); return d ? d.querySelector(".mas-foto, .ine-casilla") : null;
+};
+window.addEventListener("dragover", e => { const c = casillaDe(e); e.preventDefault(); document.querySelectorAll(".drop-on").forEach(x => x !== c && x.classList.remove("drop-on")); if (c) c.classList.add("drop-on"); });
+window.addEventListener("dragleave", e => { const c = e.target instanceof Element ? e.target.closest(".drop-on") : null; if (c && !c.contains(e.relatedTarget)) c.classList.remove("drop-on"); });
+window.addEventListener("drop", e => {
+  e.preventDefault();
+  document.querySelectorAll(".drop-on").forEach(x => x.classList.remove("drop-on"));
+  const c = casillaDe(e); if (!c) return;
+  const archivos = [...(e.dataTransfer ? e.dataTransfer.files : [])].filter(f => f.type.startsWith("image/") || f.type === "application/pdf");
+  if (!archivos.length) return alert("Suelta una foto o un PDF.");
+  arrastrados = archivos; c.click(); arrastrados = null;
+});
 // Cuántas fotos se piden de cada cosa (no deja subir más).
 const MAX_FOTOS = { compInq: 1, compFia: 1, pagRenta: 11, contrato: 6, fotosLicencia: 3, fotosEntrega: 3, fotosRecepcion: 3, inePropietaria: 2 };
 const cabeFoto = (k, fotos) => (fotos || []).filter(Boolean).length < (MAX_FOTOS[k] || 99);
@@ -422,18 +506,21 @@ const GIROS = [[/ramen|sushi/i, "🍜"], [/mariscos|pescado/i, "🦐"], [/taco|c
   [/barber/i, "💈"], [/est[eé]tica|spa|belleza|u[ñn]as|sal[oó]n/i, "💇"], [/electrodom/i, "📺"], [/panel|solar/i, "☀️"], [/seguridad/i, "🛡️"],
   [/fiesta|evento|decoraci/i, "🎉"], [/carpinter/i, "🪚"], [/purificad|agua/i, "💧"], [/ferreter|tornill|herramient/i, "🔩"], [/bodega|almac/i, "📦"],
   [/ropa|vestid|boutique/i, "👗"], [/marketing|digital|oficina|consultor/i, "💻"], [/fotograf/i, "📷"]];
-const giroIcono = (g, l) => { const x = GIROS.find(([r]) => r.test(g || "")); return `<span class="giro-ic" aria-hidden="true">${(l && l.icono) || (x ? x[1] : "🏪")}</span>`; };
-const miniaturas = ids => (ids || []).filter(Boolean).map(id => `<img class="mini" data-foto="${id}" onclick="verFoto('${id}')" alt="foto">`).join("");
+const giroIcono = (g, l) => { const x = GIROS.find(([r]) => r.test(g || "")); return `<span class="giro-ic" aria-hidden="true">${dib(l && l.icono ? l.icono : x ? x[1] : "🏪")}</span>`; };
+const miniaturas = ids => (ids || []).filter(Boolean).map(id => id[0] === "D" ? `<button class="mini pdf-tile" onclick="verFoto('${id}')" aria-label="Abrir PDF">PDF</button>` : `<img class="mini" data-foto="${id}" onclick="verFoto('${id}')" alt="foto">`).join("");
 async function verFoto(id) {
   const b = await leerFoto(id);
   if (!b) return;
+  if (id[0] === "D") return hoja(`<a class="btn" href="${URL.createObjectURL(b)}" target="_blank" rel="noopener">Abrir el PDF</a>
+    <div class="dos"><button class="btn sec" onclick="compartirFoto('${id}')">Compartir</button><button class="btn peligro" onclick="quitarFoto('${id}')">Borrar</button></div>`, "Documento PDF");
   hoja(`<img src="${URL.createObjectURL(b)}" style="width:100%;border-radius:10px">
     <div class="dos"><button class="btn sec" onclick="compartirFoto('${id}')">Compartir</button>
     <button class="btn peligro" onclick="quitarFoto('${id}')">Borrar foto</button></div>`, "Foto");
 }
 async function compartirFoto(id) {
   const b = await leerFoto(id);
-  await compartirArchivo(new File([b], "foto.jpg", { type: "image/jpeg" }), "Foto");
+  const pdf = b.type === "application/pdf";
+  await compartirArchivo(new File([b], pdf ? "documento.pdf" : "foto.jpg", { type: pdf ? "application/pdf" : "image/jpeg" }), pdf ? "Documento" : "Foto");
 }
 async function quitarFoto(id) {
   if (!confirm("¿Borrar esta foto?")) return;
@@ -593,7 +680,13 @@ function reciboPDF(pid) {
 }
 function reciboWA(pid) {
   const p = E.pagos.find(x => x.id === pid), c = E.contratos.find(x => x.id === p.contratoId);
-  whatsapp(c.inquilino.tel, textoRecibo(p));
+  whatsapp(c.inquilino.tel, mensajeRecibidoWA(p));
+}
+// Confirmación corta por WhatsApp (Sergio, 28 nov 2026): «Recibido: pago de noviembre». El PDF conserva el texto formal.
+function mensajeRecibidoWA(p) {
+  const c = E.contratos.find(x => x.id === p.contratoId), l = local(c.localId);
+  const mes = nombreMes(p.mes).split(" ")[0].toLowerCase();
+  return `✅ *Recibido: pago de ${mes}*\n\nHola ${c.inquilino.nombre.split(" ")[0]}, recibí tu pago de ${pesos(p.monto)} de la renta del local ${l.numero} (${plaza(l.plazaId).nombre}). ¡Gracias!`;
 }
 // Documentos que el inquilino puede mandar (lo demás lo hace Sandra).
 const docsQuePide = c => expedienteFaltan(c).filter(d => d.id !== "licencia");
@@ -606,10 +699,13 @@ function mensajeAviso(cid, tipo) {
       const at = atrasos(c), total = at.reduce((s, x) => s + x.saldo, 0);
       return `${hola}, te recuerdo que tienes pendiente la renta ${loc}: ${at.map(x => nombreMes(x.mes)).join(", ")} (${pesos(total)}). ¿Me confirmas tu pago, por favor? Gracias.`;
     }
-    case "renovar":
+    case "renovar": {
+      const docs = "INE vigente tuya y de tu fiador, y comprobante de domicilio de ambos (no mayor a 3 meses)";
+      const propuesta = `La renta propuesta para el nuevo periodo es ${pesos(rentaSugerida(c))} al mes.`;
       return diasEntre(hoyISO(), fin) < 0
-        ? `${hola}, tu contrato ${loc} venció el ${fechaBonita(fin)}. Necesitamos firmar la renovación; ¿cuándo podemos vernos? Gracias.`
-        : `${hola}, tu contrato ${loc} vence el ${fechaBonita(fin)}. ¿Te interesa renovar? Platiquemos las condiciones del nuevo periodo. Gracias.`;
+        ? `${hola}, tu contrato ${loc} venció el ${fechaBonita(fin)}. Para renovarlo necesito: ${docs}. ${propuesta} ¿Cuándo nos vemos para firmar? Gracias.`
+        : `${hola}, tu contrato ${loc} vence el ${fechaBonita(fin)}. Para renovarlo necesito: ${docs}. ${propuesta} ¿Platicamos? Gracias.`;
+    }
     case "licencia":
       return l.licencia === "Sí" && l.licenciaVence
         ? `${hola}, tu licencia de giro ${loc} ${l.licenciaVence < hoyISO() ? "venció" : "vence"} el ${fechaBonita(l.licenciaVence)}. ¿Me mandas foto de la renovación cuando la tengas, por favor? Gracias.`
@@ -683,7 +779,7 @@ function hoja(html, titulo) {
   $("#velo").classList.add("on");
   pintarMiniaturas($("#hoja-cuerpo"));
 }
-function cerrarHoja() { $("#velo").classList.remove("on"); }
+function cerrarHoja() { pararVoz(); $("#velo").classList.remove("on"); }
 
 // campos: [clave, etiqueta, tipo, opciones]
 function formulario(titulo, campos, valores, alGuardar) {
@@ -691,10 +787,12 @@ function formulario(titulo, campos, valores, alGuardar) {
     const v = valores[k] ?? "";
     if (tipo === "select") return `<label>${et}<select name="${k}">${ops.map(o => { const [val, txt] = Array.isArray(o) ? o : [o, o]; return `<option value="${esc(val)}" ${val == v ? "selected" : ""}>${esc(txt)}</option>`; }).join("")}</select></label>`;
     if (tipo === "textarea") return `<label>${et}<textarea name="${k}" rows="${ops || 4}">${esc(v)}</textarea></label>`;
+    if (tipo === "dibujo") return selectorDibujo(k, v, true);
     const extra = tipo === "number" ? ' inputmode="decimal" step="any"' : tipo === "tel" ? ' inputmode="tel"' : "";
     return `<label>${et}<input name="${k}" type="${tipo}" value="${esc(v)}"${extra}></label>`;
   }).join("");
   hoja(`<form id="f">${html}<button class="btn">Guardar</button></form>`, titulo);
+  if ($("#dibGrid")) activarSelector();
   $("#f").onsubmit = async ev => {
     ev.preventDefault();
     const datos = Object.fromEntries(new FormData(ev.target));
@@ -728,7 +826,7 @@ function vInicio() {
   // Préstamo = lo que pagaste este mes de tus deudas (no es ingreso).
   const pagoPrestamos = (E.prestamos || []).flatMap(x => x.abonos || []).filter(a => enMes(a.fecha)).reduce((t, a) => t + Number(a.monto || 0), 0);
   const banco = cm.ingresos - cm.gastos - cm.reparaciones - cm.personales - pagoPrestamos;
-  pantalla("Hola, " + E.ajustes.arrendador.split(" ")[0], fechaHoy, `
+  pantalla("Hola, " + E.ajustes.arrendador.split(" ")[0], fechaHoy + " · " + rent + " de " + E.locales.length + " rentados", `
     <div class="kpis cinco">
       <a class="kpi" href="#/pagos/${mes}"><span>Cobrados</span><b>${pesos(cm.ingresos)}</b></a>
       <a class="kpi" href="#/gastos"><span>Gastos</span><b>${pesos(cm.gastos + cm.reparaciones)}</b></a>
@@ -738,16 +836,10 @@ function vInicio() {
     </div>
     <div class="cuatro"><a class="btn" href="#/pagos/${mes}">${ic("pago")}Pago</a><button class="btn sec" onclick="movimiento('gasto')">${ic("gasto")}Gasto</button>
       <button class="btn sec" onclick="movimiento('personal')">${ic("gasto")}Personal</button><button class="btn sec" onclick="movimiento('prestamo')">${ic("mas")}Préstamo</button></div>
-    <details class="card ocupacion"><summary><b>Ocupación</b> · ${rent} de ${E.locales.length} rentados</summary>
-      <div class="dato"><span>Rentados</span><a href="#/locales">${rent} de ${E.locales.length} · ${E.locales.length ? Math.round((rent / E.locales.length) * 100) : 0}%</a></div>
-      <div class="dato"><span>Vacíos</span><a href="#/vacios">${vac} listos para rentar</a></div>
-      <a class="btn sec chico" href="#/vacios">${ic("mas")}Nuevo inquilino</a></details>
+    <button class="mic-card" onclick="escuchar()" aria-label="Dime qué registrar">${MIC_SVG}<div><b>Dime qué registrar</b><small>Ej. «Rosa pagó 8 mil en efectivo»</small></div></button>
     ${guiaArranque()}
     <h2>Hoy hay que ver ${A.length ? "(" + A.length + ")" : ""}</h2>
-    ${A.length ? A.map(([t, tit, det, ir, wa]) => {
-      const aviso = `<a class="al ${t}" href="${ir}"><span class="ic">${ic(iconoAlerta(tit))}</span><div>${esc(tit)}<em>${esc(det)}</em></div>${ic("flecha")}</a>`;
-      return wa ? `<div class="al-fila">${aviso}<button class="al-wa" onclick="avisoWA('${wa[0]}','${wa[1]}')" aria-label="Avisar por WhatsApp: ${esc(tit)}">${ic("wa")}</button></div>` : aviso;
-    }).join("") : '<div class="card vacio">Todo en orden</div>'}
+    ${listaAlertas(A)}
   `);
 }
 
@@ -1392,6 +1484,7 @@ async function leerINEs() {
       if (!fotos.length) continue;
       const blobs = [];
       for (const f of fotos) blobs.push(await leerFoto(f));
+      if (blobs.some(b => b && b.type === "application/pdf")) { resumen.push(`INE del ${quien}: está en PDF. El lector solo lee fotos; escribe los datos a mano.`); continue; }
       const r = await ocrINE(blobs, t => msg(`INE del ${quien}: ${t.toLowerCase()}`));
       const destino = k === "ineInq" ? borrador.inquilino : borrador.fiador;
       // Se reemplaza lo que esté vacío o lo que puso una lectura anterior; lo escrito a mano no se toca.
@@ -1417,11 +1510,9 @@ function editarLocal(id) {
   const l = local(id);
   formulario("Editar local", [
     ["numero", "Número de local"], ["nivel", "Nivel", "select", ["", "Planta baja", "1er nivel", "2do nivel", "3er nivel"]],
-    ["giro", "Giro"], ["estado", "Estado", "select", [["rentado", "Rentado"], ["vacio", "Vacío"], ["venta", "En venta/renta"], ["entrega", "Por entregar"]]], ["icono", "Dibujo", "select", [["", "Según el giro"], ...[...new Set(["🌮", "🍳", "🍲", "🦐", "🍜", "☕", "🥞", "🍷", "🛒", "🐶", "💈", "💇", "📺", "☀️", "🛡️", "🎉", "🪚", "💧", "🔩", "📦", "👗", "💻", "📷", "🏪", ...(l.icono ? [l.icono] : [])])].map(e => [e, e])]],
-    ["iconoPropio", "O pon tu propio dibujo (emoji del teclado)"], ["notas", "Notas", "textarea", 3],
-  ], { ...l, iconoPropio: "" }, d => {
-    const propio = primerDibujo(d.iconoPropio); delete d.iconoPropio;
-    if (propio) d.icono = propio;
+    ["giro", "Giro"], ["estado", "Estado", "select", [["rentado", "Rentado"], ["vacio", "Vacío"], ["venta", "En venta/renta"], ["entrega", "Por entregar"]]], ["notas", "Notas", "textarea", 3], ["icono", "Dibujo", "dibujo"],
+  ], l, d => {
+    recordarDibujo(d.icono);
     if (d.estado !== "rentado" && contratoActivo(id)) { alert("Primero termina el contrato del inquilino."); return false; }
     Object.assign(l, d);
   });
@@ -1511,7 +1602,7 @@ function renovar(cid) {
   formulario("Renovar contrato", [["renta", "Renta nueva", "number"], ["inicio", "Inicio del nuevo contrato", "date"], ["meses", "Duración (meses)", "number"]],
     { renta: rentaSugerida(c), inicio: sumarDias(fin, 1), meses: c.meses }, d => {
       c.terminado = sumarDias(d.inicio, -1);
-      const n = { ...structuredClone(c), id: "C" + uid(), terminado: undefined, renta: d.renta, deposito: c.deposito, inicio: d.inicio, meses: d.meses, fin: finContrato(d.inicio, d.meses), cobrarDesde: d.inicio.slice(0, 7), firma: hoyISO() };
+      const n = { ...structuredClone(c), id: "C" + uid(), terminado: undefined, renta: d.renta, deposito: c.deposito, inicio: d.inicio, meses: d.meses, fin: finContrato(d.inicio, d.meses), cobrarDesde: d.inicio.slice(0, 7), firma: hoyISO() }; n.depositoRecibido = c.deposito; n.depositoDescuentos = ""; n.depositoNota = "";
       // Documentos de identidad siguen; contrato y pagarés se firman de nuevo.
       n.docs = n.docs || {};
       for (const k of ["pagRenta", "pagDep", "contrato"]) delete n.docs[k];
@@ -1684,7 +1775,7 @@ function movimiento(tipo, pre) {
     <form id="fr2" class="rapido">
       <input id="rmonto" class="rap-monto" name="monto" type="text" inputmode="decimal" placeholder="$0" autocomplete="off" aria-label="Monto" required>
       <div class="sub">${t === "prestamo" ? "¿A quién le pagas?" : "Categoría"}</div>
-      <div class="rap-cats">${cats.map(([n, e]) => `<button type="button" class="rap-cat${n === rapido.cat ? " on" : ""}" data-c="${esc(n)}"><span>${e}</span>${esc(n)}</button>`).join("")}
+      <div class="rap-cats">${cats.map(([n, e]) => `<button type="button" class="rap-cat${n === rapido.cat ? " on" : ""}" data-c="${esc(n)}"><span>${dib(e)}</span>${esc(n)}</button>`).join("")}
         ${!cats.length ? `<p class="sub rap-otro" style="font-weight:400">${t === "prestamo" ? "No tienes deudas registradas." : "No hay categorías."} Toca ⋮ › Crear.</p>` : ""}</div>
       ${t === "prestamo" ? `<div class="dato"><span>Después de este pago debes</span><b class="rojo" id="rdebe">—</b></div>` : ""}
       ${t === "gasto" ? `<label>Plaza<select name="plaza">${E.plazas.map(p => `<option value="${p.id}" ${p.id === rapido.plaza ? "selected" : ""}>${esc(p.nombre)}</option>`).join("")}</select></label>` : ""}
@@ -1709,8 +1800,97 @@ function movimiento(tipo, pre) {
   };
 }
 
-// Dibujos para elegir al crear o editar una categoría.
-const DIBUJOS = ["💼", "🏠", "💵", "🛒", "💳", "👤", "👩", "👨", "👶", "👵", "💊", "🩺", "⛽", "🚗", "🚕", "🎒", "📚", "🍽️", "🍔", "☕", "🍺", "💡", "💧", "📱", "🔌", "👕", "💇", "🐶", "🐱", "🎁", "✈️", "🎬", "🏋️", "🏛️", "🧾", "🧹", "🔧", "🧱", "📦", "🤝", "📌"];
+/* ===== Dibujos en 2 estilos: Animados (caricatura, sin movimiento) y Realistas, más «Mis emojis» (Sergio, 27 nov 2026) ===== */
+// Animados: Noto Color Emoji (Google, Apache 2.0). Realistas: Fluent Emoji 3D (Microsoft, MIT).
+// Son imágenes (emojis/noto y emojis/3d, las arma herramientas/emojis.py) para que se vean igual en cualquier celular.
+const CATALOGO = [
+  ["Dinero y trabajo", "💵 💰 🤑 💳 🏦 🧾 💼 📈 📉 🪙 💸 🤝 📊 🗂️ 📋 ✍️ 📝 🖊️ 🏷️ 🧮 🔖 💲"],
+  ["Casa y locales", "🏠 🏡 🏢 🏬 🏪 🏛️ 🏗️ 🏘️ 🔑 🗝️ 🚪 🪟 🛋️ 🛏️ 🚿 🛁 🚽 🪑 🧺 🪞"],
+  ["Mantenimiento", "🔧 🔨 🪛 🪚 🧰 🔩 ⚙️ 🧱 🪣 🧹 🧽 🧴 🧯 🪜 🖌️ 🎨 💡 🔌 🔋 💧 🔥 ❄️ 🧊 🗑️ ♻️ 🪠"],
+  ["Tiendas y servicios", "🛒 🛍️ 👗 👕 👖 👔 👟 👠 👜 👛 💄 💅 💇 💈 💍 🕶️ ⌚ 🧵 🪡 📦 📮 🖨️ 📷 💻 📱 📺 🖥️ 🎮 🎧 ☎️ 🧸 🚬"],
+  ["Comida y bebida", "🍽️ 🌮 🌯 🍔 🍕 🌭 🍟 🍗 🥩 🍖 🍳 🥚 🍲 🍜 🍝 🍣 🍤 🦐 🥗 🥑 🌶️ 🍅 🥕 🌽 🍞 🥐 🧀 🥛 ☕ 🍵 🧃 🥤 🍺 🍻 🍷 🍹 🍾 🍰 🎂 🍩 🍪 🍫 🍬 🍦 🍉 🍎 🍌 🍇 🍓 🍋 🥞 🧁"],
+  ["Transporte", "🚗 🚙 🚕 🛻 🚚 🚌 🏍️ 🛵 🚲 ⛽ 🅿️ 🛞 🚦 ✈️ 🚆 🚢"],
+  ["Salud y cuidado", "💊 🩺 🏥 🦷 👓 🩹 💉 🧼 🪥 🧻 🌡️ 🩻"],
+  ["Personas y familia", "👤 👥 👩 👨 👧 👦 👶 👵 👴 👪 👷 👮 🧑‍🍳 🧑‍🔧 🧑‍💼 🧑‍⚕️ 🙋 💃 🕺"],
+  ["Escuela y oficina", "🎒 📚 📖 ✏️ 📐 🖍️ 🏫 🎓 📎 📌 📍 🗓️ ✉️ 📧"],
+  ["Animales y plantas", "🐶 🐱 🐟 🐦 🐴 🐄 🐔 🐷 🦜 🦋 🐝 🐢 🐾 🌳 🌵 🌻 🌹 🌷 🌱 🍀 🌸 🪴"],
+  ["Fiestas y diversión", "🎉 🎊 🎁 🎈 🎄 🎃 🎆 🎬 🎤 🎵 🎸 ⚽ 🏀 🏋️ 🏊 🎯 🎲 🎟️ 🏆 🏖️ 🧳 ⛪ 🕯️ 🛡️ ☀️ 🌈"],
+  ["Caritas", "😀 😃 😄 😁 😆 😅 😂 🤣 😊 😇 🙂 😉 😍 🥰 😘 😋 😜 🤪 😎 🤩 🥳 😏 😌 😔 😢 😭 😤 😠 😡 🤯 😳 😱 🤗 🤔 🤭 🤫 😐 😬 🙄 😮 😴 🤤 😵 🥴 🤢 🤧 😷 🤒 🤕 🤠 😈 🤡 💩 👻 💀 👽 🤖"],
+  ["Corazones y manos", "❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 💕 💞 💓 💗 💖 💘 💝 👍 👎 👌 ✌️ 🤞 🤟 🤘 🤙 👋 👏 🙌 🙏 💪 ✊ 👊 🫶"],
+  ["Señales", "⭐ 🌟 ✨ ✅ ❌ ⚠️ 🔔 📣 🔒 🔓 🌙 ⏰ ⌛ 💯 🆕 🆓 ❓ ❗ 🔴 🟢 🔵 🟡 🟣 🟠"]
+];
+// Un dibujo se guarda como texto: «🛒» (animado) o «3d:🛒» (realista).
+const claveEmoji = e => [...e].map(c => c.codePointAt(0)).filter(c => c !== 0xfe0f).map(c => c.toString(16)).join("-");
+const estiloDib = v => (/^3d:/.test(v || "") ? "3d" : "");
+const baseDib = v => String(v || "").replace(/^(3d|an):/, "");
+const conEstilo = (e, s) => (s === "3d" ? "3d:" + e : e);
+function dib(v, lento) {
+  const e = baseDib(v);
+  if (!e) return "";
+  return `<img class="emo" src="emojis/${estiloDib(v) === "3d" ? "3d" : "noto"}/${claveEmoji(e)}.webp" alt="${esc(e)}" decoding="async"${lento ? ' loading="lazy"' : ""}>`;
+}
+// Si la imagen no carga (sin internet la primera vez), queda el emoji normal.
+document.addEventListener("error", ev => { const t = ev.target; if (t && t.classList && t.classList.contains("emo")) t.replaceWith(document.createTextNode(t.alt)); }, true);
+// Selector de dibujos (categorías y locales): estilo, «Mis emojis» y el catálogo. El valor va en un campo oculto.
+let selDib = { valor: "", estilo: "", quitar: false, vacio: false };
+const vistaDib = () => (selDib.valor ? dib(selDib.valor) : "—");
+function selectorDibujo(nombre, valor, vacio) {
+  selDib = { valor: valor || "", estilo: estiloDib(valor), quitar: false, vacio: !!vacio };
+  return `<input type="hidden" name="${nombre}" id="dibValor" value="${esc(selDib.valor)}">
+    <div class="sub">Dibujo: elige uno o agrega los tuyos</div>
+    <div class="rap-propio"><span class="giro-ic" id="vistaDib" aria-hidden="true">${vistaDib()}</span><label>Tu propio dibujo (toca y elige un emoji del teclado)<input id="emojiPropio" placeholder="😀" autocomplete="off"></label>
+      <button type="button" class="btn sec chico" id="emojiAgregar">＋ Agregar a mis emojis</button></div>
+    <div class="seg dib-estilos">${[["", "Animados"], ["3d", "Realistas"]].map(([k, n]) => `<button type="button" class="${k === selDib.estilo ? "on" : ""}" data-s="${k}">${n}</button>`).join("")}</div>
+    <div id="dibGrid" class="dib-grid">${gridDibujos()}</div>
+    <p class="creditos">Animados: Noto Color Emoji de Google (Apache 2.0). Realistas: Fluent Emoji de Microsoft (MIT).</p>`;
+}
+function gridDibujos() {
+  const s = selDib.estilo, mis = E.misEmojis || [];
+  const boton = e => { const v = conEstilo(e, s); return `<button type="button" class="rap-emo${v === selDib.valor ? " on" : ""}" data-e="${esc(e)}" aria-label="Dibujo ${esc(e)}">${dib(v, true)}</button>`; };
+  return `${selDib.vacio ? `<button type="button" class="btn sec chico${selDib.valor ? "" : " on"}" data-e="">Según el giro</button>` : ""}
+    ${mis.length ? `<div class="dib-sec"><b>Mis emojis</b><button type="button" class="btn sec chico" id="dibQuitar">${selDib.quitar ? "Listo" : "Quitar"}</button></div>
+    ${selDib.quitar ? `<p class="sub" style="font-weight:400">Toca el que quieras quitar de tu lista.</p>` : ""}
+    <div class="rap-emojis${selDib.quitar ? " quitando" : ""}" id="misEmojis">${mis.map(boton).join("")}</div>` : ""}
+    ${CATALOGO.map(([t, l]) => `<div class="dib-sec"><b>${t}</b></div><div class="rap-emojis">${l.split(" ").map(boton).join("")}</div>`).join("")}`;
+}
+function activarSelector() {
+  const pon = v => {
+    selDib.valor = v; $("#dibValor").value = v; $("#vistaDib").innerHTML = vistaDib();
+    document.querySelectorAll("#dibGrid [data-e]").forEach(b => b.classList.toggle("on", (b.dataset.e ? conEstilo(b.dataset.e, selDib.estilo) : "") === v));
+  };
+  const repinta = () => { $("#dibGrid").innerHTML = gridDibujos(); };
+  $("#dibGrid").onclick = async ev => {
+    if (ev.target.closest("#dibQuitar")) { selDib.quitar = !selDib.quitar; return repinta(); }
+    const b = ev.target.closest("[data-e]"); if (!b) return;
+    if (selDib.quitar && b.closest("#misEmojis")) { E.misEmojis = (E.misEmojis || []).filter(x => x !== b.dataset.e); await guardar(); if (!E.misEmojis.length) selDib.quitar = false; return repinta(); }
+    $("#emojiPropio").value = "";
+    pon(b.dataset.e ? conEstilo(b.dataset.e, selDib.estilo) : "");
+  };
+  document.querySelectorAll(".dib-estilos button").forEach(b => (b.onclick = () => {
+    selDib.estilo = b.dataset.s; selDib.quitar = false;
+    document.querySelectorAll(".dib-estilos button").forEach(x => x.classList.toggle("on", x === b));
+    repinta();
+    const e = baseDib(selDib.valor); if (e) pon(conEstilo(e, selDib.estilo));
+  }));
+  $("#emojiPropio").oninput = ev => { const e = primerDibujo(ev.target.value); if (e) pon(conEstilo(e, selDib.estilo)); };
+  $("#emojiAgregar").onclick = async () => {
+    const nuevos = todosDibujos($("#emojiPropio").value);
+    if (!nuevos.length) { alert("Toca el campo de arriba, elige uno o varios emojis del teclado y luego «Agregar»."); return $("#emojiPropio").focus(); }
+    E.misEmojis = [...new Set([...nuevos, ...(E.misEmojis || [])])].slice(0, 80);
+    await guardar(); $("#emojiPropio").value = ""; selDib.quitar = false; repinta(); pon(conEstilo(nuevos[0], selDib.estilo));
+  };
+}
+// Al guardar: si eligió un emoji que no está en la lista, se suma a «Mis emojis».
+function recordarDibujo(v) {
+  const e = baseDib(v);
+  if (e && !CATALOGO.some(([, l]) => l.split(" ").includes(e)) && !(E.misEmojis || []).includes(e)) E.misEmojis = [e, ...(E.misEmojis || [])].slice(0, 80);
+}
+// Todos los emojis de un texto (sin letras), sin repetir.
+function todosDibujos(txt) {
+  const t = String(txt || "");
+  const gs = window.Intl && Intl.Segmenter ? [...new Intl.Segmenter("es", { granularity: "grapheme" }).segment(t)].map(x => x.segment) : [...t];
+  return [...new Set(gs.filter(g => /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(g)))];
+}
 const nombreTipo = t => ({ gasto: "Gasto", personal: "Personal", prestamo: "Préstamo" }[t]);
 // Desde dónde se abrió: la captura rápida o la pantalla Más › Categorías.
 let catDesde = "captura";
@@ -1721,7 +1901,7 @@ function vCategorias(arg) {
   pantalla("Categorías", "Crea, edita o borra las tuyas", `
     <div class="seg rap-tabs">${[["gasto", "Gasto"], ["personal", "Personal"]].map(([k, n]) => `<a class="${k === t ? "on" : ""}" href="#/categorias/${k}">${n}</a>`).join("")}</div>
     <button class="btn" onclick="rapido.tipo='${t}';catDesde='pantalla';formCategoria(-1)">${ic("mas")}Crear categoría</button>
-    <div class="card">${lista.map(([n, e], i) => `<div class="fila"><span class="giro-ic" aria-hidden="true">${e}</span><div><b>${esc(n)}</b></div>
+    <div class="card">${lista.map(([n, e], i) => `<div class="fila"><span class="giro-ic" aria-hidden="true">${dib(e)}</span><div><b>${esc(n)}</b></div>
       <button class="ic-btn" onclick="rapido.tipo='${t}';catDesde='pantalla';formCategoria(${i})" aria-label="Editar ${esc(n)}">✏️</button>
       <button class="ic-btn" onclick="rapido.tipo='${t}';catDesde='pantalla';borrarCategoria(${i})" aria-label="Borrar ${esc(n)}">🗑️</button></div>`).join("") || '<div class="vacio">Sin categorías</div>'}</div>
     <p class="sub" style="font-weight:400">También desde Inicio: Gasto o Personal › ⋮. Las deudas se manejan en Más › Préstamos.</p>`, "#/mas");
@@ -1730,7 +1910,7 @@ function listaCategorias(modo) {
   const t = rapido.tipo, deudas = t === "prestamo";
   const filas = deudas ? (E.prestamos || []).map((x, i) => [i, x.persona, "🤝", `debes ${pesos(saldoPrestamo(x))}`]) : categorias(t).map(([n, e], i) => [i, n, e, ""]);
   hoja(`<p class="sub" style="font-weight:400">${modo === "editar" ? "Toca la que quieras cambiar." : "Toca la que quieras borrar. Lo que ya registraste no se borra."}</p>
-    <div class="card">${filas.length ? filas.map(([i, n, e, x]) => `<button type="button" class="fila cat-fila" onclick="${modo === "editar" ? `formCategoria(${i})` : `borrarCategoria(${i})`}"><span class="giro-ic" aria-hidden="true">${e}</span><div><b>${esc(n)}</b>${x ? `<small>${x}</small>` : ""}</div><span class="${modo === "borrar" ? "rojo" : ""}">${modo === "editar" ? "✏️" : "🗑️"}</span></button>`).join("") : '<div class="vacio">No hay nada todavía</div>'}</div>
+    <div class="card">${filas.length ? filas.map(([i, n, e, x]) => `<button type="button" class="fila cat-fila" onclick="${modo === "editar" ? `formCategoria(${i})` : `borrarCategoria(${i})`}"><span class="giro-ic" aria-hidden="true">${dib(e)}</span><div><b>${esc(n)}</b>${x ? `<small>${x}</small>` : ""}</div><span class="${modo === "borrar" ? "rojo" : ""}">${modo === "editar" ? "✏️" : "🗑️"}</span></button>`).join("") : '<div class="vacio">No hay nada todavía</div>'}</div>
     <button class="btn sec" onclick="formCategoria(-1)">＋ Crear ${deudas ? "deuda" : "categoría"}</button>
     <button class="btn sec" onclick="despuesCat('${t}')">Volver</button>`, `${modo === "editar" ? "Editar" : "Borrar"} ${deudas ? "deudas" : "categorías"} · ${nombreTipo(t)}`);
 }
@@ -1751,21 +1931,17 @@ function formCategoria(i) {
     };
     return;
   }
-  const lista = categorias(t), [viejo, dib] = lista[i] || ["", "📌"];
-  let elegido = dib;
+  const lista = categorias(t), [viejo, dib0] = lista[i] || ["", "📌"];
   hoja(`<form id="fcat"><label>Nombre<input name="nombre" value="${esc(viejo)}" placeholder="Ej. Súper" required></label>
-    <div class="sub">Dibujo: elige uno o pon el que quieras</div>
-    <div class="rap-propio"><span class="giro-ic" id="vistaDib" aria-hidden="true">${dib}</span><label>Tu propio dibujo (toca y elige un emoji del teclado)<input name="emoji" id="emojiPropio" value="${DIBUJOS.includes(dib) ? "" : esc(dib)}" placeholder="😀" autocomplete="off"></label></div>
-    <div class="rap-emojis">${DIBUJOS.map(e => `<button type="button" class="rap-emo${e === dib ? " on" : ""}" data-e="${e}" aria-label="Dibujo ${e}">${e}</button>`).join("")}</div>
     ${i >= 0 ? `<p class="sub" style="font-weight:400">Si le cambias el nombre, también se cambia en lo que ya registraste.</p>` : ""}
-    <button class="btn">Guardar</button><button type="button" class="btn sec" onclick="despuesCat('${t}')">Volver</button></form>`, (i < 0 ? "Nueva categoría · " : "Editar · ") + nombreTipo(t));
-  const ver = e => { $("#vistaDib").textContent = e; };
-  document.querySelectorAll(".rap-emo").forEach(b => (b.onclick = () => { elegido = b.dataset.e; $("#emojiPropio").value = ""; ver(elegido); document.querySelectorAll(".rap-emo").forEach(x => x.classList.toggle("on", x === b)); }));
-  $("#emojiPropio").oninput = ev => { const e = primerDibujo(ev.target.value); if (e) { elegido = e; ver(e); document.querySelectorAll(".rap-emo").forEach(x => x.classList.toggle("on", x.dataset.e === e)); } };
+    <div class="dos"><button class="btn">Guardar</button><button type="button" class="btn sec" onclick="despuesCat('${t}')">Volver</button></div>
+    ${selectorDibujo("dibujo", dib0)}</form>`, (i < 0 ? "Nueva categoría · " : "Editar · ") + nombreTipo(t));
+  activarSelector();
   $("#fcat").onsubmit = async ev => {
     ev.preventDefault();
-    const nuevo = new FormData(ev.target).get("nombre").trim();
+    const fd = new FormData(ev.target), nuevo = fd.get("nombre").trim(), elegido = fd.get("dibujo") || "📌";
     if (!nuevo) return;
+    recordarDibujo(elegido);
     if (lista.some(([n], k) => k !== i && n.toLowerCase() === nuevo.toLowerCase())) return alert("Ya existe una categoría con ese nombre.");
     if (i < 0) lista.push([nuevo, elegido]);
     else {
@@ -2389,6 +2565,250 @@ function vCierre(arg) {
 }
 
 /* ================= Rutas ================= */
+/* ===== Voz: micrófono abajo a la derecha (Sergio, 27 nov 2026) =====
+   Sandra dice qué pasó y la app abre el formulario correcto ya lleno; ella revisa y toca Guardar.
+   El dictado es el de Chrome (lo procesa Google). Sin dictado, se escribe o se usa el micrófono del teclado. */
+let vozActual = null;
+const MIC_SVG = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8"/></svg>';
+const VOZ_EJEMPLOS = ["Rosa pagó 8 mil de diciembre en efectivo", "Gasto de 350 de gasolina", "Personal 500 del súper", "Le pagué 2 mil al banco del préstamo", "Abre recordatorios"];
+function escuchar() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  hoja(`<div class="voz">
+      <button type="button" class="voz-mic" id="vozMic" aria-label="Hablar">${MIC_SVG}</button>
+      <p class="voz-estado" id="vozEstado">${SR ? "Toca el micrófono y dime qué pasó." : "Escribe aquí o usa el micrófono de tu teclado."}</p>
+      <form id="fvoz"><label>Lo que dijiste<input id="vozIn" placeholder="Ej. Gasto de 350 de gasolina" autocomplete="off"></label><button class="btn">Acomodar</button></form>
+      <p class="sub" style="font-weight:400">Puedes decir: ${VOZ_EJEMPLOS.map(x => "«" + x + "»").join(", ")}.</p></div>`, "Dime qué registrar");
+  $("#fvoz").onsubmit = ev => { ev.preventDefault(); const t = $("#vozIn").value.trim(); if (t) aplicarVoz(t); };
+  $("#vozMic").onclick = oir;
+  if (SR) oir(); else $("#vozIn").focus();
+}
+function oir() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const estado = t => { const x = $("#vozEstado"); if (x) x.textContent = t; };
+  if (!SR) return estado("Este navegador no tiene dictado: escribe aquí o usa el micrófono del teclado.");
+  pararVoz();
+  const r = new SR(); vozActual = r;
+  r.lang = "es-MX"; r.interimResults = true; r.maxAlternatives = 3; r.continuous = false;
+  let alts = [];
+  r.onresult = ev => {
+    const t = [...ev.results].map(x => x[0].transcript).join(" ").trim();
+    if ($("#vozIn")) $("#vozIn").value = t;
+    const ult = ev.results[ev.results.length - 1];
+    if (ult.isFinal) alts = [...ult].map(a => a.transcript.trim()).filter(Boolean);
+  };
+  r.onerror = ev => {
+    alts = [];
+    estado({ "not-allowed": "Dale permiso al micrófono (en el candado de arriba) o escribe aquí.", "service-not-allowed": "Dale permiso al micrófono o escribe aquí.", "no-speech": "No te escuché. Toca el micrófono y habla.", network: "Sin internet no hay dictado: escribe aquí.", "audio-capture": "No encontré el micrófono: escribe aquí." }[ev.error] || "No pude escuchar: escribe aquí.");
+  };
+  r.onend = () => { const m = $("#vozMic"); if (m) m.classList.remove("on"); if (vozActual === r) vozActual = null; if (alts.length && $("#vozIn")) aplicarVoz(alts[0], alts); };
+  try { r.start(); $("#vozMic").classList.add("on"); estado("Te escucho… dime qué pasó."); } catch (e) { estado("No pude abrir el micrófono: escribe aquí."); }
+}
+function pararVoz() { if (vozActual) { const r = vozActual; vozActual = null; try { r.abort(); } catch (e) {} } }
+
+// ---- Entender lo que dijo ----
+const MESES_VOZ = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+const NUM_VOZ = { un: 1, uno: 1, una: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, once: 11, doce: 12, trece: 13, catorce: 14, quince: 15, dieciseis: 16, diecisiete: 17, dieciocho: 18, diecinueve: 19, veinte: 20, veintiun: 21, veintiuno: 21, veintiuna: 21, veintidos: 22, veintitres: 23, veinticuatro: 24, veinticinco: 25, veintiseis: 26, veintisiete: 27, veintiocho: 28, veintinueve: 29, treinta: 30, cuarenta: 40, cincuenta: 50, sesenta: 60, setenta: 70, ochenta: 80, noventa: 90, cien: 100, ciento: 100, doscientos: 200, doscientas: 200, trescientos: 300, trescientas: 300, cuatrocientos: 400, cuatrocientas: 400, quinientos: 500, quinientas: 500, seiscientos: 600, seiscientas: 600, setecientos: 700, setecientas: 700, ochocientos: 800, ochocientas: 800, novecientos: 900, novecientas: 900 };
+const RELLENO_VOZ = new Set("de del la las el los en por para a al y que le les lo me mi su sus con este esta ese esa".split(" "));
+const TIPO_VOZ = new Set("gasto gastos gaste gastamos compre compramos pague pagamos pago personal personales prestamo prestamos deuda abono abone registra registrar anota anotar apunta pesos peso varos baros".split(" "));
+// Palabras que no sirven para reconocer una categoría (también son tipo o forma de pago).
+const GENERICO_VOZ = new Set([...TIPO_VOZ, "renta", "rentas", "efectivo", "transferencia", "deposito", "cobro", "mes"]);
+const palabrasVoz = (s, min = 3) => sinAcento(String(s || "").toLowerCase()).split(/[^a-z0-9]+/).filter(w => w.length >= min && !RELLENO_VOZ.has(w));
+// Números dichos con palabras a cifras: «ocho mil trescientos» → 8300, «8 mil 300» → 8300, «2846 2» se queda separado.
+function cifrasVoz(s) {
+  const tk = s.split(" "), out = [];
+  let total = 0, grupo = 0, hay = false, dig = false;
+  const suelta = () => { if (hay) out.push(String(total + grupo)); total = 0; grupo = 0; hay = false; dig = false; };
+  for (let i = 0; i < tk.length; i++) {
+    const w = tk[i], sig = tk[i + 1] || "";
+    if (/^\d+(\.\d+)?$/.test(w)) { if (hay && (dig || grupo)) suelta(); grupo += Number(w); hay = true; dig = true; continue; }
+    if (w === "mil") { total += (grupo || 1) * 1000; grupo = 0; hay = true; dig = false; continue; }
+    if (w === "millon" || w === "millones") { total = (total + (grupo || 1)) * 1e6; grupo = 0; hay = true; dig = false; continue; }
+    if (w in NUM_VOZ && !(/^(un|una|uno)$/.test(w) && !hay && !/^(mil|millon|millones)$/.test(sig))) {
+      if (hay && dig) suelta();
+      grupo += NUM_VOZ[w]; hay = true; dig = false; continue;
+    }
+    if (w === "y" && hay && !dig && grupo % 10 === 0 && grupo % 100 >= 30 && NUM_VOZ[sig] > 0 && NUM_VOZ[sig] < 10) continue; // «cuarenta y seis»
+    suelta(); out.push(w);
+  }
+  suelta();
+  return out.join(" ");
+}
+function normVoz(t) {
+  let s = sinAcento(String(t || "").toLowerCase());
+  s = s.replace(/\$\s*(\d[\d.,]*)/g, " $1 pesos ");
+  for (let i = 0; i < 3; i++) s = s.replace(/(\d)[,.](\d{3})(?!\d)/g, "$1$2");
+  s = s.replace(/\bguion\b/g, " - ").replace(/[¿?¡!,;:"“”«»()]/g, " ").replace(/\.(?!\d)/g, " ").replace(/\s+/g, " ").trim();
+  return cifrasVoz(s).replace(/(\d) ?- ?([a-z0-9]+)\b/g, "$1-$2");
+}
+const enVoz = (t, w) => t.includes(" " + w + " ");
+// Palabra igual o casi igual (el dictado a veces cambia una letra en los nombres).
+function casiVoz(t, w) {
+  if (enVoz(t, w)) return true;
+  if (w.length < 5) return false;
+  const tope = w.length >= 8 ? 2 : 1;
+  return t.split(" ").some(x => Math.abs(x.length - w.length) <= tope && x.length >= 4 && !GENERICO_VOZ.has(x) && !MESES_VOZ.includes(x) && levVoz(x, w) <= tope);
+}
+function levVoz(a, b) {
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[b.length];
+}
+const GIRO_COMUN_VOZ = new Set("venta ventas alimentos comida cocina tienda servicio servicios digital privada eventos nivel agencia".split(" "));
+const parecidoVoz = (t, w) => enVoz(t, w) || (w.length >= 4 && t.split(" ").some(x => x.length >= 4 && (x.startsWith(w) || w.startsWith(x))));
+function mejorCatVoz(t, tipo) {
+  let mejor = { n: "", s: 0, todo: false, ws: [] };
+  for (const [n] of categorias(tipo)) {
+    const ws = palabrasVoz(n).filter(w => !GENERICO_VOZ.has(w)); if (!ws.length) continue;
+    // igual cuenta 1; parecido (súper → supercito) cuenta poquito menos, para que gane la exacta
+    const k = ws.filter(w => parecidoVoz(t, w)).length, s = ws.reduce((a, w) => a + (enVoz(t, w) ? 1 : parecidoVoz(t, w) ? 0.9 : 0), 0) / ws.length;
+    if (k && s > mejor.s) mejor = { n, s, todo: k === ws.length, ws };
+  }
+  return mejor;
+}
+function notaVoz(texto, quitar) {
+  const tk = String(texto).replace(/\$\s*/g, " ").split(/\s+/).filter(Boolean).filter(w => {
+    const n = sinAcento(w.toLowerCase()).replace(/[^a-z0-9-]/g, ""), cifra = /^\d[\d.,]*$/.test(w.replace(/^\$+|[.,;:]+$/g, ""));
+    const quita = quitar.has(n) || [...quitar].some(q => n.length >= 4 && q.length >= 4 && (n.startsWith(q) || q.startsWith(n)));
+    return n && !cifra && !(n in NUM_VOZ) && !/^(mil|millon|millones)$/.test(n) && !TIPO_VOZ.has(n) && !quita;
+  });
+  while (tk.length && RELLENO_VOZ.has(sinAcento(tk[0].toLowerCase()).replace(/[^a-z]/g, ""))) tk.shift();
+  while (tk.length && RELLENO_VOZ.has(sinAcento(tk[tk.length - 1].toLowerCase()).replace(/[^a-z]/g, ""))) tk.pop();
+  const s = tk.join(" ").replace(/[.,;:]+$/, "");
+  return s ? s[0].toUpperCase() + s.slice(1) : "";
+}
+const RUTAS_VOZ = [
+  [/recordatorio|recuerdale|recordar/, () => "#/recordatorios"], [/calendario/, () => "#/calendario"], [/cierre/, () => "#/cierre/" + mesActual()],
+  [/gastos? personal/, () => "#/personales/" + mesActual()], [/prestamo|deuda/, () => "#/prestamos"], [/categoria/, () => "#/categorias/gasto"],
+  [/gasto/, () => "#/gastos"], [/aviso|pendiente|campana/, () => "#/avisos"], [/vacio|disponible/, () => "#/vacios"],
+  [/inquilino|locales|\blocal\b/, () => "#/locales"], [/pagos|cobro|cobranza/, () => "#/pagos/" + mesActual()], [/respaldo/, () => "#/respaldo"],
+  [/ajuste/, () => "#/ajustes"], [/reporte|contador/, () => "#/reporte"], [/banco/, () => "#/banco"], [/inicio|principal/, () => "#/inicio"],
+];
+function interpretarVoz(texto) {
+  const t = " " + normVoz(texto) + " ";
+  const r = { texto: String(texto || "").trim(), tipo: "", monto: 0, contratos: [], mes: "", cat: "", plazaId: "", forma: "", nota: "", ruta: "", abono: false };
+  // Plaza y local
+  const plazasV = E.plazas.filter(p => { const ws = palabrasVoz(p.nombre, 4).filter(w => !["plaza", "comercial", "local", "locales"].includes(w)); return ws.length && ws.every(w => enVoz(t, w)); });
+  let resto = t; const locs = [];
+  const numLocal = l => sinAcento(String(l.numero || "").toLowerCase()).trim();
+  for (const l of E.locales.slice().sort((a, b) => numLocal(b).length - numLocal(a).length)) { // los más largos primero: «2846-2» antes que «2846»
+    if (plazasV.length && !plazasV.some(p => p.id === l.plazaId)) continue;
+    const nn = numLocal(l);
+    if (!/\d/.test(nn)) continue;
+    const pat = nn.split(/[-\s]+/).map(x => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("[- ]?");
+    const re = new RegExp(`( )(local |numero |el |la )?(${pat})(?= )`);
+    const m = resto.match(re);
+    if (!m || (!/[-\s]/.test(nn) && !plazasV.length && !/local|numero/.test(m[2] || ""))) continue; // un número solo puede ser el monto
+    locs.push(l); resto = resto.replace(re, " ");
+  }
+  // Inquilino: por local, o por nombre o giro
+  if (locs.length) r.contratos = activos().filter(c => locs.some(l => l.id === c.localId));
+  if (!r.contratos.length) {
+    const cs = activos().map(c => {
+      const l = local(c.localId) || {}, giro = palabrasVoz((c.giro || "") + " " + (l.giro || ""), 5).filter(w => !GIRO_COMUN_VOZ.has(w));
+      return { c, s: palabrasVoz(c.inquilino && c.inquilino.nombre).filter(w => casiVoz(t, w)).length + (giro.some(w => casiVoz(t, w)) ? 1 : 0) };
+    });
+    const max = Math.max(0, ...cs.map(x => x.s));
+    if (max) r.contratos = cs.filter(x => x.s === max).map(x => x.c);
+  }
+  // Monto: el que dice «pesos» o el más grande (sin años ni días)
+  const nums = [...resto.matchAll(/ (\d+(?:\.\d+)?)(?= )/g)].map(m => ({ n: Number(m[1]), i: m.index + 1 })).filter(({ n, i }) => {
+    const antes = resto.slice(0, i), despues = resto.slice(i);
+    if (n >= 2020 && n <= 2035 && new RegExp(`(${MESES_VOZ.join("|")})( de| del)? $`).test(antes)) return false;
+    if (new RegExp(`^${n} (de |del )?(${MESES_VOZ.join("|")}) `).test(despues) && n <= 31) return false;
+    if (/ dia $/.test(antes)) return false;
+    return n > 0;
+  });
+  const conPesos = nums.find(({ n, i }) => new RegExp(`^${n} (pesos|peso|varos|baros) `).test(resto.slice(i)));
+  r.monto = conPesos ? conPesos.n : nums.length ? Math.max(...nums.map(x => x.n)) : 0;
+  // Mes
+  const mm = t.match(new RegExp(` (${MESES_VOZ.join("|")})(?: de| del)?(?: (20\\d\\d))? `));
+  if (mm) {
+    const m = MESES_VOZ.indexOf(mm[1]) + 1, [ya, ma] = mesActual().split("-").map(Number);
+    const y = mm[2] ? Number(mm[2]) : [ya - 1, ya, ya + 1].map(yy => ({ yy, d: (yy - ya) * 12 + (m - ma) })).sort((a, b) => Math.abs(a.d) - Math.abs(b.d) || a.d - b.d)[0].yy;
+    r.mes = `${y}-${String(m).padStart(2, "0")}`;
+  } else if (/ este mes /.test(t)) r.mes = mesActual();
+  else if (/ mes (pasado|anterior) /.test(t)) r.mes = sumarMeses(mesActual(), -1);
+  else if (/ (proximo|siguiente) mes | mes que viene /.test(t)) r.mes = sumarMeses(mesActual(), 1);
+  r.forma = / efectivo /.test(t) ? "Efectivo" : / (transferencia|transfirio|transfirieron|transferi) /.test(t) ? "Transferencia" : / (deposito|depositaron|deposite) /.test(t) ? "Depósito" : / cheque /.test(t) ? "Cheque" : "";
+  r.abono = / (abono|abonaron|abonar|abone) /.test(t);
+  // Ir a una pantalla: «abre recordatorios», «calendario»
+  const corta = t.trim().split(" ").length <= 3;
+  if (!r.monto && (/ (abre|abrir|abreme|ir a|ve a|vete a|ver|ensename|muestrame|llevame|entra a|entrar a|quiero ver|manda|mandar|envia|enviar|mandale) /.test(t) || corta)) {
+    if (locs.length === 1 && / local /.test(t)) return { ...r, tipo: "ir", ruta: "#/local/" + locs[0].id };
+    const x = RUTAS_VOZ.find(([re]) => re.test(t));
+    if (x) return { ...r, tipo: "ir", ruta: x[1]() };
+  }
+  // Qué es
+  const deudas = (E.prestamos || []).filter(x => saldoPrestamo(x) > 0);
+  const deuda = deudas.map(x => ({ x, s: palabrasVoz(x.persona).filter(w => casiVoz(t, w)).length })).sort((a, b) => b.s - a.s).find(d => d.s > 0);
+  const gastoV = / (gaste|gastamos|gaste|compre|compramos|pague|pagamos|gasto|gastos) /.test(t), recibio = / (me pago|me pagaron|pagaron|abono|abonaron|deposito|depositaron|transfirio|transfirieron) /.test(t);
+  const cg = mejorCatVoz(t, "gasto"), cp = mejorCatVoz(t, "personal");
+  const quitar = new Set();
+  if (/ (prestamo|prestamos|deuda|deudas|le debo|debo) /.test(t) || (deuda && !r.contratos.length && / (pague|abone|le di|pago|abono) /.test(t))) {
+    r.tipo = "prestamo"; if (deuda) { r.cat = deuda.x.persona; palabrasVoz(deuda.x.persona).forEach(w => quitar.add(w)); }
+  } else if (/ personal(es)? /.test(t)) {
+    r.tipo = "personal"; if (cp.s) { r.cat = cp.n; cp.ws.forEach(w => quitar.add(w)); }
+  } else if (r.contratos.length) {
+    if (gastoV && !recibio) { r.tipo = "gasto"; r.plazaId = (locs[0] || local(r.contratos[0].localId)).plazaId; if (cg.s) { r.cat = cg.n; cg.ws.forEach(w => quitar.add(w)); } }
+    else r.tipo = "pago";
+  } else if (cp.todo && !cg.todo) { r.tipo = "personal"; r.cat = cp.n; cp.ws.forEach(w => quitar.add(w)); }
+  else if (cg.s || gastoV) { r.tipo = "gasto"; if (cg.s) { r.cat = cg.n; cg.ws.forEach(w => quitar.add(w)); } }
+  else if (cp.s) { r.tipo = "personal"; r.cat = cp.n; cp.ws.forEach(w => quitar.add(w)); }
+  else if (/ (pago|pagaron|cobre|cobramos|renta|rentas|abono|abonaron|deposito|depositaron|transfirio) /.test(t)) r.tipo = "pago";
+  if (r.tipo === "gasto" && !r.plazaId && plazasV.length) r.plazaId = plazasV[0].id;
+  if (["gasto", "personal", "prestamo"].includes(r.tipo)) {
+    if (r.plazaId) plazasV.forEach(p => palabrasVoz(p.nombre, 4).forEach(w => quitar.add(w)));
+    r.nota = notaVoz(r.texto, quitar);
+  }
+  return r;
+}
+
+// ---- Acomodar: abre el formulario que toca, ya lleno ----
+function aplicarVoz(texto, alternativas) {
+  pararVoz();
+  const cands = (alternativas && alternativas.length ? alternativas : [texto]).map(interpretarVoz);
+  acomodarVoz(cands.find(x => x.tipo && (x.monto || x.tipo === "ir")) || cands.find(x => x.tipo) || cands[0]);
+}
+const oidoVoz = r => `<p class="voz-oido">🎤 Te escuché: «${esc(r.texto)}». Revisa y toca Guardar.</p>`;
+function acomodarVoz(r) {
+  if (r.tipo === "ir") { cerrarHoja(); if (location.hash === r.ruta) render(); else location.hash = r.ruta; return; }
+  if (r.tipo === "pago") return r.contratos.length === 1 ? pagoVoz(r.contratos[0].id, r) : elegirInquilinoVoz(r);
+  if (["gasto", "personal", "prestamo"].includes(r.tipo)) {
+    if (r.tipo === "gasto" && r.plazaId) rapido.plaza = r.plazaId;
+    movimiento(r.tipo, r.cat);
+    if (r.monto) { $("#rmonto").value = r.monto; $("#rmonto").dispatchEvent(new Event("input")); }
+    if (r.nota) $("#fr2 [name=nota]").value = r.nota;
+    $("#hoja-cuerpo").insertAdjacentHTML("afterbegin", oidoVoz(r));
+    return;
+  }
+  hoja(`<p class="voz-oido">🎤 Te escuché: «${esc(r.texto)}»</p><p class="sub">No supe dónde va. ¿Qué es?</p>
+    <div class="dos"><button class="btn" data-t="pago">Pago de renta</button><button class="btn sec" data-t="gasto">Gasto</button></div>
+    <div class="dos"><button class="btn sec" data-t="personal">Personal</button><button class="btn sec" data-t="prestamo">Préstamo</button></div>
+    <button class="btn sec" onclick="escuchar()">${MIC_SVG}Decirlo otra vez</button>`, "¿Dónde lo pongo?");
+  document.querySelectorAll("#hoja-cuerpo [data-t]").forEach(b => (b.onclick = () => acomodarVoz({ ...r, tipo: b.dataset.t })));
+}
+function pagoVoz(cid, r) {
+  const c = E.contratos.find(x => x.id === cid);
+  let mes = r.mes;
+  // Sin mes dicho: el más viejo que debe; si ya pagó todo, el siguiente.
+  if (!mes) { const deuda = mesesCobro(c, sumarMeses(mesActual(), 1)).map(m => cargo(c, m)).find(x => x.saldo > 0); mes = deuda ? deuda.mes : mesActual(); }
+  if (r.abono) abonar(cid, mes); else registrarPago(cid, mes);
+  const f = $("#f"); if (!f || !f.querySelector("[name=monto]")) return;
+  if (r.monto) { f.querySelector("[name=monto]").value = r.monto; f.querySelector("[name=monto]").dispatchEvent(new Event("input")); }
+  const fp = f.querySelector("[name=forma]"); if (r.forma && fp) fp.value = r.forma;
+  $("#hoja-cuerpo").insertAdjacentHTML("afterbegin", oidoVoz(r));
+}
+function elegirInquilinoVoz(r) {
+  const lista = r.contratos.length ? r.contratos : activos().slice().sort((a, b) => a.inquilino.nombre.localeCompare(b.inquilino.nombre));
+  hoja(`<p class="voz-oido">🎤 Te escuché: «${esc(r.texto)}»</p><p class="sub">¿Quién pagó${r.monto ? " " + pesos(r.monto) : ""}?</p>
+    <div class="card">${lista.map(c => { const l = local(c.localId); return `<button type="button" class="fila cat-fila" data-c="${c.id}">${giroIcono(c.giro || l.giro, l)}<div><b>${esc(c.inquilino.nombre)}</b><small>${esc(nombreLocal(l))}</small></div></button>`; }).join("") || '<div class="vacio">No hay inquilinos</div>'}</div>`, "¿Quién pagó?");
+  document.querySelectorAll("#hoja-cuerpo [data-c]").forEach(b => (b.onclick = () => pagoVoz(b.dataset.c, r)));
+}
+
 function render() {
   const [ruta, arg] = location.hash.replace(/^#\/?/, "").split("?")[0].split("/");
   const q = new URLSearchParams(location.hash.split("?")[1] || "");
@@ -2400,6 +2820,7 @@ function render() {
   };
   (vistas[ruta] || vInicio)();
   const tab = { local: "locales", vacios: "inicio", rentar: "locales", gastos: "mas", reporte: "mas", banco: "mas", respaldo: "mas", drive: "mas", calendario: "pagos", cierre: "mas", ajustes: "mas", plazas: "mas", avisos: "inicio", personales: "mas", prestamos: "mas", categorias: "mas", recordatorios: "pagos" }[ruta] || ruta || "inicio";
+  const mic = document.getElementById("mic"); if (mic) mic.style.display = ruta === "" || ruta === "inicio" ? "none" : "";
   pintarCampana();
   document.querySelectorAll("nav a").forEach(a => a.classList.toggle("on", a.dataset.t === tab));
 }

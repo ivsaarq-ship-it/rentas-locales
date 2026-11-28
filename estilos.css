@@ -274,3 +274,46 @@ header>div{min-width:0}
 .rap-propio .giro-ic{width:52px;height:52px;font-size:30px;margin:0}
 .rec-btn{width:auto;margin:0 0 0 8px;padding:0 14px;flex:none}
 .rec-btn.sec{color:var(--verde,#1d7a4a)}
+/* Dibujos en 3 estilos (v21) */
+.emo{width:1.25em;height:1.25em;object-fit:contain;vertical-align:middle;display:inline-block}
+.giro-ic .emo{width:26px;height:26px}
+.rap-propio .giro-ic .emo{width:40px;height:40px}
+.cal th .giro-ic .emo,.plaza .giro-ic .emo{width:20px;height:20px}
+.rap-cat span .emo{width:30px;height:30px}
+.rap-emo .emo{width:32px;height:32px}
+.rap-propio{flex-wrap:wrap}
+.rap-propio #emojiAgregar{flex:1 1 100%}
+.dib-estilos{margin:4px 0 8px}
+.dib-estilos button{flex:1}
+.dib-grid{max-height:46vh;overflow-y:auto;border:1px solid var(--linea);border-radius:14px;padding:4px 8px;background:var(--fondo)}
+.dib-sec{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:10px 0 2px;font-size:14px;color:var(--gris)}
+.dib-sec .btn.chico{min-height:44px;width:auto;padding:6px 14px;margin:0}
+.dib-grid > .btn.chico{margin:6px 0}
+.dib-grid > .btn.chico.on{border:2px solid var(--mor);background:var(--cielo2,#e6f2fc)}
+.rap-emojis.quitando .rap-emo{border:2px dashed #C0392B;background:#FDECEA}
+.creditos{font-size:11px;color:var(--gris);margin:6px 0 10px;line-height:1.3}
+/* Micrófono abajo a la derecha (v21) */
+main{padding-bottom:104px}
+.mic-fab{position:fixed;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));z-index:6;width:64px;height:64px;border-radius:50%;border:0;padding:0;background:var(--mor);color:#fff;box-shadow:0 6px 18px rgba(67,44,122,.35);display:grid;place-items:center;cursor:pointer}
+.mic-fab svg.i{width:30px;height:30px}
+#velo.on ~ .mic-fab{display:none}
+.voz{text-align:center}
+.voz form{text-align:left}
+.voz-mic{width:96px;height:96px;border-radius:50%;border:0;padding:0;background:var(--mor);color:#fff;display:grid;place-items:center;margin:6px auto;cursor:pointer;box-shadow:0 6px 18px rgba(67,44,122,.3)}
+.voz-mic svg.i{width:44px;height:44px}
+.voz-mic.on{background:#C0392B;animation:vozpulso 1.2s ease-in-out infinite}
+@keyframes vozpulso{0%,100%{box-shadow:0 0 0 0 rgba(192,57,43,.45)}50%{box-shadow:0 0 0 18px rgba(192,57,43,0)}}
+@media (prefers-reduced-motion:reduce){.voz-mic.on{animation:none}}
+.voz-estado{font-weight:700;margin:6px 0 10px}
+.voz-oido{background:var(--cielo2);border-radius:12px;padding:10px 12px;margin:0 0 10px;font-size:14px;line-height:1.35}
+
+/* v22: micrófono en Inicio, avisos ocultables, PDF y arrastrar */
+.mic-card{display:flex;align-items:center;gap:12px;width:100%;border:0;border-radius:22px;padding:14px 16px;margin:0 0 14px;background:var(--mor);color:#fff;font:inherit;text-align:left;cursor:pointer;box-shadow:0 6px 18px rgba(67,44,122,.25)}
+.mic-card svg.i{width:34px;height:34px;flex:none}
+.mic-card b{display:block;font-size:17px}
+.mic-card small{display:block;opacity:.9;font-size:13px;font-weight:400;margin-top:2px}
+.al-wa.al-mas{background:#fff;color:var(--mor);border:1px solid var(--borde);font-size:24px;font-weight:700;line-height:1}
+.grupo-al{margin:6px 0 12px}
+.grupo-al summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:700;color:var(--mor)}
+.pdf-tile{display:grid;place-items:center;width:64px;height:64px;border-radius:12px;border:2px solid var(--mor);color:var(--mor);font-weight:800;font-size:13px;font-family:inherit;background:#fff;cursor:pointer}
+.drop-on{outline:3px dashed var(--mor);outline-offset:3px}
