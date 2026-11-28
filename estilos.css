@@ -401,3 +401,4 @@ body[data-ruta=activos] header h1{font-size:34px}
 .mas-foto small{font-size:10px;font-weight:700;line-height:1.1;text-align:center}
 .hoja-cab #hoja-ok{background:transparent;color:#1E9E4A;width:44px;height:44px}
 .hoja-cab #hoja-ok svg{width:32px;height:32px;stroke-width:3.4}
+.saludo-x{display:inline-grid;place-items:center;width:36px;height:36px;margin-left:6px;border:0;border-radius:50%;background:#fff;color:var(--mor);font-size:24px;line-height:1;cursor:pointer;vertical-align:middle;box-shadow:0 1px 3px rgba(0,0,0,.12)}

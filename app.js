@@ -855,6 +855,8 @@ function pantalla(titulo, sub, cuerpo, atras) {
   pintarMiniaturas($("#main"));
 }
 
+// Saludo de broma que sale una sola vez; la × lo quita para siempre (Sergio, 28 nov 2026).
+async function quitarSaludo() { E.saludoVisto = true; await guardar(); render(); }
 function vInicio() {
   const mes = mesActual();
   const cs = activos().filter(c => mesesCobro(c).includes(mes)).map(c => cargo(c, mes));
@@ -883,6 +885,9 @@ function vInicio() {
     <h2>Hoy hay que ver ${A.length ? "(" + A.length + ")" : ""}</h2>
     ${listaAlertas(A)}
   `);
+  if (!E.saludoVisto) {
+    $("#tit").innerHTML = `Hola, Chacha pendeja <button type="button" class="saludo-x" onclick="quitarSaludo()" aria-label="Quitar saludo">×</button>`;
+  }
 }
 
 // Guía para los primeros días: se oculta sola cuando todo está listo.
