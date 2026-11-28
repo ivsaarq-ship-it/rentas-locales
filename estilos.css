@@ -9,10 +9,10 @@
 --rojo:#B3261E;--rojo2:#FCE8E6;--amar:#7A5200;--amar2:#FFF2CC;--verde:#1E6B45;--verde2:#DDF2E5;--gris2:#EEEAF5;--gris3:#4C4560;--wa:#1E7F45}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html{font-size:16px}
-body{margin:0;background:var(--fondo);font-family:Figtree,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--txt);padding-bottom:calc(24px + env(safe-area-inset-bottom))}
+body{margin:0;background:transparent;font-family:Figtree,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--txt);padding-bottom:calc(24px + env(safe-area-inset-bottom))}
 a{color:inherit;text-decoration:none}
 svg.i{width:22px;height:22px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-header{background:var(--cielo);color:var(--txt);padding:14px 12px 14px;display:flex;align-items:center;gap:4px}
+header{background:url(fondos/encabezado.svg) right bottom/auto 100% no-repeat,var(--cielo);color:var(--txt);padding:14px 12px 14px;display:flex;align-items:center;gap:4px}
 header h1{margin:0;font-family:Caprasimo,Georgia,serif;font-weight:400;font-size:26px;color:var(--mor);line-height:1.15}
 header p{margin:2px 0 0;font-size:14px;color:var(--gris3)}
 #atras{background:#fff;border:0;color:var(--mor);width:40px;height:40px;border-radius:50%;display:grid;place-items:center;cursor:pointer;flex:none;margin-right:6px}
@@ -117,6 +117,7 @@ nav a svg.i{width:20px;height:20px}
 nav .marca{display:none}
 #velo{position:fixed;inset:0;z-index:10;background:rgba(42,35,51,.45);display:none;align-items:flex-end;justify-content:center}
 #velo.on{display:flex}
+@media (max-width:899px){#velo:has(#hoja.alto){align-items:flex-start}#hoja.alto{height:100dvh;max-height:100dvh;border-radius:0}}
 #hoja{background:var(--fondo);width:100%;max-width:640px;max-height:90vh;overflow:auto;border-radius:24px 24px 0 0;padding:0 16px calc(20px + env(safe-area-inset-bottom))}
 .hoja-cab{position:sticky;top:0;z-index:1;background:var(--fondo);display:flex;justify-content:space-between;align-items:center;padding:16px 0 8px;font-size:18px;font-weight:800}
 .hoja-cab button{border:0;background:var(--cielo2);color:var(--mor);border-radius:50%;width:40px;height:40px;cursor:pointer;display:grid;place-items:center}
@@ -372,7 +373,31 @@ main{padding-bottom:104px}
 .chk-l input{width:24px;height:24px;min-height:0;flex:none;margin:0;accent-color:var(--mor)}
 .dato .c-r{color:var(--rojo)} .dato .c-a{color:var(--amar)} .dato .c-v{color:var(--verde)} .dato .c-g{color:var(--gris3)}
 .dato span.chip{max-width:none;align-self:center}
-.dato span small{color:var(--gris);font-size:12px}
-.fila>div{overflow-wrap:anywhere}
+.dato span small{display:block;color:var(--gris);font-size:12px}
+.fila>div{overflow-wrap:break-word}
+/* Menú Más: título en negritas y en su renglón; abajo la explicación, sin cortar palabras (Sergio, 28 nov 2026) */
+.menu .fila>div{display:grid;grid-template-columns:auto 1fr;column-gap:14px;row-gap:0;align-items:center;font-weight:700;overflow-wrap:normal}
+.menu .fila>div svg.i{grid-row:1 / span 2;margin:0}
+.menu .fila>div small{grid-column:2;font-weight:400;margin-top:4px;line-height:1.3}
 .fila-der{flex:none;display:flex;flex-direction:column;align-items:flex-end;gap:4px}
 .fila-der .chip{margin-left:0}
+.rap-cat{hyphens:auto;-webkit-hyphens:auto}
+html.con-hoja,html.con-hoja body{overflow:hidden;overscroll-behavior:none}
+#hoja{overscroll-behavior:contain}
+/* Fondo de toda la app: campo de hortensias, muy transparente para no quitar atención (Sergio, 28 nov 2026) */
+html{background:var(--fondo)}
+body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background:linear-gradient(rgba(251,247,241,.84),rgba(251,247,241,.84)),url(fondos/campo-hortensias.webp) center bottom/cover no-repeat}
+body[data-ruta=activos] header{padding-top:28px;padding-bottom:28px}
+body[data-ruta=activos] header h1{font-size:34px}
+.m2-local{margin:8px 0;padding:12px}
+.m2-cab{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.m2-cab label{display:flex;align-items:center;gap:8px;margin:0;font-size:15px}
+.m2-cab input{width:110px;margin:0;min-height:44px}
+.hoja-acc{display:flex;gap:8px}
+.hoja-cab #hoja-ok{background:#1E7F45;color:#fff}
+.hoja-cab #hoja-ok svg{stroke-width:3}
+#hoja-ok[hidden]{display:none}
+.mas-foto{width:72px;height:72px;align-content:center;gap:2px}
+.mas-foto small{font-size:10px;font-weight:700;line-height:1.1;text-align:center}
+.hoja-cab #hoja-ok{background:transparent;color:#1E9E4A;width:44px;height:44px}
+.hoja-cab #hoja-ok svg{width:32px;height:32px;stroke-width:3.4}

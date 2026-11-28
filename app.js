@@ -279,7 +279,7 @@ function alertasTodas() {
     if (at.length) A.push(["r", `Renta atrasada · ${pesos(at.reduce((s, x) => s + x.saldo, 0))}`, `${n} · ${c.inquilino.nombre} · ${at.length} ${at.length > 1 ? "meses" : "mes"}`, ir, [c.id, "atraso"]]);
     const fin = finC(c), dias = diasEntre(hoy, fin);
     if (dias < 0) VEN.push({ c, l, n, ir, fin });
-    else if (dias <= E.ajustes.avisoRenovacion) A.push(["a", `Contrato vence en ${dias} días`, `${n} · renta sugerida ${pesos(rentaSugerida(c))}`, ir, [c.id, "renovar"]]);
+    else if (dias <= E.ajustes.avisoRenovacion) A.push(["a", `Contrato vence en ${dias} días`, `${n} · ${c.rentaRenovacion ? "renta nueva" : "renta sugerida"} ${pesos(rentaRenovar(c))}`, ir, [c.id, "renovar"]]);
     const f = expedienteFaltan(c);
     if (f.length) EXP.push(["a", "Expediente incompleto", `${n} · falta: ${f.map(d => d.nombre.replace(/ del (inquilino|fiador)/, "")).slice(0, 2).join(", ")}${f.length > 2 ? "…" : ""}`, ir, docsQuePide(c).length ? [c.id, "documentos"] : null]);
     if (ineVencida(c)) A.push(["r", "INE vencida", n, ir, [c.id, "ine"]]);
@@ -341,6 +341,8 @@ function pintarCampana() {
   b.querySelector(".badge").textContent = n > 99 ? "99+" : n;
   b.querySelector(".badge").style.display = n ? "" : "none";
   b.setAttribute("aria-label", n ? `Avisos: ${n}` : "Avisos: ninguno");
+  // Con un solo aviso, la campana abre directo ese aviso (Sandra, 28 nov 2026); con varios, la lista con los grupos abiertos.
+  b.setAttribute("href", n === 1 ? alertas()[0][3] : "#/avisos");
 }
 async function revisarAviso(id) {
   if (id.startsWith("fin:")) { const c = E.contratos.find(x => x.id === id.slice(4)); if (c) c.finRevisado = hoyISO(); }
@@ -369,7 +371,7 @@ function listaAlertas(rows) {
 }
 function vAvisos() {
   const A = alertas(), rev = (E.avisos || []).filter(x => x.revisado);
-  pantalla("Avisos", A.length ? `${A.length} por revisar` : "Todo en orden", `${listaAlertas(A)}
+  pantalla("Avisos", A.length ? `${A.length} por revisar` : "Todo en orden", `${listaAlertas(A).replace(/<details class="grupo-al/g, '<details open class="grupo-al')}
     ${rev.length ? `<h2>Ya revisados (${rev.length})</h2><div class="card">${rev.map(x => `<div class="fila"><div>${esc(x.titulo)}<small>${esc(x.detalle)} · revisado ${fechaBonita(x.revisado)}</small></div></div>`).join("")}</div>` : ""}`, "#/inicio");
 }
 function menuAlerta(i) {
@@ -407,6 +409,8 @@ function iconoAlerta(t) {
   return "alerta";
 }
 const rentaSugerida = c => Math.round((Number(c.renta) || 0) * (1 + (Number(E.ajustes.inflacion) || 0) / 100));
+// Precio de renovación que pone Sandra (sale en el WhatsApp y en el contrato nuevo); si no lo pone, la sugerida (Sandra, 28 nov 2026).
+const rentaRenovar = c => Number(c.rentaRenovacion) || rentaSugerida(c);
 
 /* ================= Fotos ================= */
 function comprimir(file, max = 1400, calidad = 0.72) {
@@ -509,7 +513,7 @@ window.addEventListener("drop", e => {
 // Cuántas fotos se piden de cada cosa (no deja subir más).
 const MAX_FOTOS = { compInq: 1, compFia: 1, pagRenta: 11, contrato: 6, fotosLicencia: 3, fotosEntrega: 3, fotosRecepcion: 3, inePropietaria: 2 };
 const cabeFoto = (k, fotos) => (fotos || []).filter(Boolean).length < (MAX_FOTOS[k] || 99);
-const botonFoto = (k, fotos, accion, et = "Agregar foto") => (cabeFoto(k, fotos) ? `<button class="mas-foto" aria-label="${et}" onclick="${accion}">${ic("foto")}</button>` : "");
+const botonFoto = (k, fotos, accion, et = "Agregar foto") => (cabeFoto(k, fotos) ? `<button class="mas-foto" aria-label="${et}" onclick="${accion}">${ic("foto")}<small>Foto o PDF</small></button>` : "");
 // Dibujito según el giro del local (Sandra, 27 nov 2026).
 const GIROS = [[/ramen|sushi/i, "🍜"], [/mariscos|pescado/i, "🦐"], [/taco|cocina|alimentos|comida|chilaquil|antojito/i, "🌮"], [/brunch|caf[eé]|desayun/i, "☕"],
   [/minis[uú]per|abarrote|tienda|tiendita/i, "🛒"], [/vino|licor|vinater|cerveza/i, "🍷"], [/est[eé]tica.*canin|veterin|mascota|perro/i, "🐶"],
@@ -537,6 +541,7 @@ async function quitarFoto(id) {
   const quita = arr => { const i = arr.indexOf(id); if (i >= 0) arr.splice(i, 1); };
   E.locales.forEach(l => { quita(l.fotosEntrega); quita(l.fotosRecepcion); quita(l.fotosLicencia || []); });
   E.plazas.forEach(p => { quita(p.plano || []); quita(p.fotos || []); });
+  E.locales.forEach(l => quita(l.plano || []));
   quita(E.ajustes.inePropietaria || []);
   E.contratos.forEach(c => Object.values(c.docs || {}).forEach(d => quita(d.fotos || [])));
   E.pagos.forEach(p => { if (p.foto === id) p.foto = ""; });
@@ -712,7 +717,7 @@ function mensajeAviso(cid, tipo) {
     }
     case "renovar": {
       const docs = "INE vigente tuya y de tu fiador, y comprobante de domicilio de ambos (no mayor a 3 meses)";
-      const propuesta = `La renta propuesta para el nuevo periodo es ${pesos(rentaSugerida(c))} al mes.`;
+      const propuesta = `La renta propuesta para el nuevo periodo es ${pesos(rentaRenovar(c))} al mes.`;
       return diasEntre(hoyISO(), fin) < 0
         ? `${hola}, tu contrato ${loc} venció el ${fechaBonita(fin)}. Para renovarlo necesito: ${docs}. ${propuesta} ¿Cuándo nos vemos para firmar? Gracias.`
         : `${hola}, tu contrato ${loc} vence el ${fechaBonita(fin)}. Para renovarlo necesito: ${docs}. ${propuesta} ¿Platicamos? Gracias.`;
@@ -733,7 +738,27 @@ function mensajeAviso(cid, tipo) {
 }
 function avisoWA(cid, tipo) {
   const c = E.contratos.find(x => x.id === cid);
+  if (tipo === "renovar") return precioRenovacion(cid, true); // primero el precio nuevo
   whatsapp(c.inquilino.tel, mensajeAviso(cid, tipo));
+}
+// Precio de la renovación: se guarda en el contrato y sale en el mensaje de WhatsApp y en el contrato nuevo.
+function precioRenovacion(cid, mandar) {
+  const c = E.contratos.find(x => x.id === cid); if (!c) return;
+  hoja(`<form id="fren" class="rapido">
+    <input id="rmonto" class="rap-monto" name="monto" type="text" inputmode="decimal" placeholder="$0" autocomplete="off" aria-label="Renta del nuevo contrato" value="${rentaRenovar(c)}" required>
+    <div class="sub">Renta al mes del nuevo contrato</div>
+    <div class="dato"><span>Renta de hoy</span>${pesos(c.renta)}</div>
+    <div class="dato"><span>Sugerida (más inflación)</span>${pesos(rentaSugerida(c))}</div>
+    <p class="sub" style="font-weight:400">Sale en el mensaje de WhatsApp y en el contrato nuevo.</p>
+    <button class="btn${mandar ? " wa" : ""}">${mandar ? ic("wa") + "Guardar y mandar WhatsApp" : "Guardar"}</button></form>`, "Precio de renovación");
+  $("#fren").onsubmit = async ev => {
+    ev.preventDefault();
+    const monto = Number(String($("#rmonto").value).replace(/[^\d.]/g, "")) || 0;
+    if (!monto) return alert("Pon la renta nueva.");
+    c.rentaRenovacion = monto;
+    if (mandar) whatsapp(c.inquilino.tel, mensajeAviso(cid, "renovar")); // antes de guardar, para que el celular no lo bloquee
+    await guardar(); cerrarHoja(); render();
+  };
 }
 // Menú de mensajes listos desde la ficha del local.
 function mensajesWA(cid) {
@@ -787,10 +812,16 @@ function recordatorioWA(cid, mes) {
 function hoja(html, titulo) {
   $("#hoja-tit").textContent = titulo || "";
   $("#hoja-cuerpo").innerHTML = html;
+  // Capturas con monto (teclado de números): la hoja ocupa toda la pantalla para ver las categorías arriba del teclado (Sandra, 28 nov 2026).
+  $("#hoja").classList.toggle("alto", html.includes('class="rap-monto"'));
+  // Paloma verde arriba para guardar, además del botón de abajo (Sergio, 28 nov 2026)
+  const f = $("#hoja-cuerpo form"); $("#hoja-ok").hidden = !(f && f.querySelector("button:not([type=button])"));
   $("#velo").classList.add("on");
+  document.documentElement.classList.add("con-hoja"); // la pantalla de atrás no se mueve (Sandra, 28 nov 2026)
   pintarMiniaturas($("#hoja-cuerpo"));
 }
-function cerrarHoja() { pararVoz(); $("#velo").classList.remove("on"); }
+function guardarHoja() { const f = $("#hoja-cuerpo form"); if (f) f.requestSubmit(); }
+function cerrarHoja() { pararVoz(); $("#velo").classList.remove("on"); document.documentElement.classList.remove("con-hoja"); }
 
 // campos: [clave, etiqueta, tipo, opciones]
 function formulario(titulo, campos, valores, alGuardar) {
@@ -960,7 +991,8 @@ function vLocal(id) {
     // Contrato
     h += `<h2>Contrato</h2><div class="card">
       <div class="dos"><button class="btn sec chico" onclick="compartirContrato('${c.id}')">${ic("pdf")}Contrato PDF</button><button class="btn sec chico" onclick="compartirPagares('${c.id}')">${ic("pdf")}Pagarés PDF</button></div>
-      <div class="dato"><span>Renta sugerida al renovar</span><b>${pesos(rentaSugerida(c))}</b></div>
+      <div class="dato"><span>${c.rentaRenovacion ? "Renta para renovar" : "Renta sugerida al renovar"}</span><b>${pesos(rentaRenovar(c))}</b></div>
+      <button class="btn sec chico" onclick="precioRenovacion('${c.id}')">Poner precio de renovación</button>
       ${dias <= E.ajustes.avisoRenovacion ? `<div class="aviso">Vence en ${dias} días</div>` : ""}
       <div class="dos"><button class="btn sec chico" onclick="renovar('${c.id}')">Renovar</button><button class="btn sec chico" onclick="terminar('${c.id}')">Terminar contrato</button></div></div>`;
 
@@ -1612,9 +1644,9 @@ function renovar(cid) {
   const c = E.contratos.find(x => x.id === cid);
   const fin = finC(c);
   formulario("Renovar contrato", [["renta", "Renta nueva", "number"], ["inicio", "Inicio del nuevo contrato", "date"], ["meses", "Duración (meses)", "number"]],
-    { renta: rentaSugerida(c), inicio: sumarDias(fin, 1), meses: c.meses }, d => {
+    { renta: rentaRenovar(c), inicio: sumarDias(fin, 1), meses: c.meses }, d => {
       c.terminado = sumarDias(d.inicio, -1);
-      const n = { ...structuredClone(c), id: "C" + uid(), terminado: undefined, renta: d.renta, deposito: c.deposito, inicio: d.inicio, meses: d.meses, fin: finContrato(d.inicio, d.meses), cobrarDesde: d.inicio.slice(0, 7), firma: hoyISO() }; n.depositoRecibido = c.deposito; n.depositoDescuentos = ""; n.depositoNota = "";
+      const n = { ...structuredClone(c), id: "C" + uid(), terminado: undefined, renta: d.renta, deposito: c.deposito, inicio: d.inicio, meses: d.meses, fin: finContrato(d.inicio, d.meses), cobrarDesde: d.inicio.slice(0, 7), firma: hoyISO() }; n.depositoRecibido = c.deposito; n.depositoDescuentos = ""; n.depositoNota = ""; delete n.rentaRenovacion;
       // Documentos de identidad siguen; contrato y pagarés se firman de nuevo.
       n.docs = n.docs || {};
       for (const k of ["pagRenta", "pagDep", "contrato"]) delete n.docs[k];
@@ -2436,6 +2468,7 @@ function vRespaldo() {
 }
 function vMas() {
   pantalla("Más", "", `<div class="card menu">
+    <a class="fila" href="#/activos"><div>${ic("plaza")}Activos<small>Cada inmueble: datos, m², plano, fotos y comparativa</small></div>${ic("flecha")}</a>
     <a class="fila" href="#/avisos"><div>${ic("alerta")}Avisos<small>Contratos por vencer y cosas que no cuadran</small></div>${ic("flecha")}</a>
     <a class="fila" href="#/gastos"><div>${ic("gasto")}Gastos de los locales<small>Predial, agua, mantenimiento</small></div>${ic("flecha")}</a>
     <a class="fila" href="#/prestamos"><div>${ic("pago")}Préstamos<small>Lo que debes y lo que pagas</small></div>${ic("flecha")}</a>
@@ -2448,7 +2481,6 @@ function vMas() {
     <a class="fila" onclick="exportarCalendario()"><div>${ic("cal")}Recordatorios en mi calendario<small>Rentas y renovaciones</small></div>${ic("flecha")}</a>
     <a class="fila" href="#/drive"><div>${ic("respaldo")}Google Drive<small>${driveActivo() ? "Conectado: se guarda solo" : "Respaldo automático y usar en varios aparatos"}</small></div>${ic("flecha")}</a>
     <a class="fila" href="#/respaldo"><div>${ic("respaldo")}Respaldo<small>${E.ultimoRespaldo ? "Último: " + fechaBonita(E.ultimoRespaldo) : "Aún no tienes"}</small></div>${ic("flecha")}</a>
-    <a class="fila" href="#/activos"><div>${ic("plaza")}Activos<small>Cada inmueble: datos, m², plano, fotos y comparativa</small></div>${ic("flecha")}</a>
     <a class="fila" href="#/vencimientos"><div>${ic("cal")}Vencimientos<small>Predial, luz, agua, licencias: avisa a 60, 30, 15 y 7 días</small></div>${ic("flecha")}</a>
     <a class="fila" href="#/calificacion"><div>${ic("alerta")}Calificación de inquilinos<small>Puntuales, se atrasan y morosos</small></div>${ic("flecha")}</a>
     <a class="fila" href="#/ajustes"><div>${ic("ajustes")}Ajustes<small>Gracia, recargos, contrato modelo</small></div>${ic("flecha")}</a></div>`);
@@ -2506,7 +2538,8 @@ function textoCampo(p, f) {
 function numerosActivo(p) {
   const ls = E.locales.filter(l => l.plazaId === p.id);
   const renta = ls.reduce((s, l) => { const c = contratoActivo(l.id); return s + (c ? Number(c.renta) || 0 : 0); }, 0);
-  const m2 = Number(p.m2Construccion) || Number(p.m2Terreno) || 0, costo = Number(p.costo) || 0, venta = Number(p.valorVenta) || 0;
+  const m2Locales = ls.reduce((s, l) => s + (Number(l.m2) || 0), 0);
+  const m2 = Number(p.m2Construccion) || Number(p.m2Terreno) || m2Locales, costo = Number(p.costo) || 0, venta = Number(p.valorVenta) || 0;
   return { ls, locales: ls.length, rentados: ls.filter(l => l.estado === "rentado").length, renta, m2,
     rentaM2: m2 ? renta / m2 : 0, costoM2: m2 && costo ? costo / m2 : 0, ventaM2: m2 && venta ? venta / m2 : 0, rinde: venta || costo ? (renta * 12) / (venta || costo) * 100 : 0 };
 }
@@ -2534,6 +2567,9 @@ function vActivo(id) {
       ${llenos.map(f => `<div class="dato"><span>${esc(f.n)}</span>${textoCampo(p, f)}</div>`).join("")}
       ${p.notas ? `<div class="dato"><span>Notas</span>${esc(p.notas)}</div>` : ""}
       <button class="btn sec chico" onclick="editarPlaza('${p.id}')">${faltan ? `Completar datos (faltan ${faltan})` : "Editar datos"}</button></div>
+    <details class="grupo-al m2-locales"${m2Abierto ? " open" : ""} ontoggle="m2Abierto=this.open"><summary>m², plano y dibujo de cada local <span class="globo gris">${N.ls.filter(l => Number(l.m2)).length} de ${N.locales}</span></summary>
+      ${N.ls.map(l => `<div class="card m2-local"><div class="m2-cab"><b>${esc(l.numero)}</b><label>m²<input type="text" inputmode="decimal" value="${esc(l.m2 || "")}" placeholder="0" aria-label="m² del local ${esc(l.numero)}" onchange="m2Local('${l.id}',this.value)"></label></div>
+        <div class="fotos">${miniaturas(l.plano)}${botonFoto("planoLocal", l.plano, `fotoLocal('${l.id}','plano')`, "Agregar plano o dibujo del local " + l.numero)}</div></div>`).join("") || '<div class="vacio">Sin locales</div>'}</details>
     <div class="cifras"><div><span>Renta al mes</span><b>${pesos(N.renta)}</b></div><div><span>Renta por m²</span><b>${N.rentaM2 ? pesos(N.rentaM2) : "—"}</b></div><div><span>Rinde al año</span><b>${N.rinde ? N.rinde.toFixed(1) + " %" : "—"}</b></div></div>
     <h2>Cumplimiento</h2>
     <div class="card">${obs.length ? obs.map(filaObligacion).join("") : '<div class="vacio">Agrega el predial, la luz, el agua, licencias y permisos para que te avise antes de que venzan.</div>'}
@@ -2580,6 +2616,13 @@ async function quitarCampoActivo(k) {
 async function ponerCampoActivo(k) {
   const f = camposActivo().find(x => x.k === k); if (!f) return;
   delete f.quitado; await guardar(); editarCamposActivo();
+}
+// m² de cada local (Sergio, 28 nov 2026: «que sea desplegable para poner metros, plano y dibujo de cada local»).
+let m2Abierto = false;
+async function m2Local(id, v) {
+  const l = local(id); if (!l) return;
+  l.m2 = Number(String(v).replace(/[^\d.]/g, "")) || "";
+  await guardar(); render();
 }
 async function fotoActivo(id, campo) {
   const p = E.plazas.find(x => x.id === id); if (!p) return;
@@ -3316,6 +3359,7 @@ function render() {
     activos: vActivos, activo: () => vActivo(arg), vencimientos: vVencimientos, calificacion: vCalificacion,
     avisos: vAvisos, personales: () => vPersonales(arg), prestamos: vPrestamos, categorias: () => vCategorias(arg), recordatorios: () => vRecordatorios(arg),
   };
+  document.body.dataset.ruta = vistas[ruta] ? ruta : "inicio";
   (vistas[ruta] || vInicio)();
   const tab = { local: "locales", vacios: "inicio", rentar: "locales", gastos: "mas", reporte: "mas", banco: "mas", respaldo: "mas", drive: "mas", calendario: "pagos", cierre: "mas", ajustes: "mas", plazas: "mas", avisos: "inicio", personales: "mas", prestamos: "mas", categorias: "mas", recordatorios: "pagos", activos: "mas", activo: "mas", vencimientos: "mas", calificacion: "mas" }[ruta] || ruta || "inicio";
   const mic = document.getElementById("mic"); if (mic) mic.style.display = ruta === "" || ruta === "inicio" ? "none" : "";

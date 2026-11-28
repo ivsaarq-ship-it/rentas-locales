@@ -22,7 +22,7 @@
 <header><button id="atras" aria-label="Atrás"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button><div><h1 id="tit">Rentas</h1><p id="sub"></p></div><a id="campana" href="#/avisos" aria-label="Avisos"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0"/></svg><b class="badge" style="display:none">0</b></a></header>
 <main id="main"></main>
 <div id="velo" onclick="if(event.target===this)cerrarHoja()">
-  <div id="hoja"><div class="hoja-cab"><b id="hoja-tit"></b><button onclick="cerrarHoja()" aria-label="Cerrar"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div><div id="hoja-cuerpo"></div></div>
+  <div id="hoja"><div class="hoja-cab"><b id="hoja-tit"></b><span class="hoja-acc"><button id="hoja-ok" type="button" aria-label="Guardar" hidden onclick="guardarHoja()"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button><button onclick="cerrarHoja()" aria-label="Cerrar"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></span></div><div id="hoja-cuerpo"></div></div>
 </div>
 <button id="mic" class="mic-fab" type="button" onclick="escuchar()" aria-label="Hablar: dime qué registrar"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8"/></svg></button>
 <script src="lib/jspdf.umd.min.js" defer></script>
