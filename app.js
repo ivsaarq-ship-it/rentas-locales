@@ -882,7 +882,6 @@ function vInicio() {
     </div>
     <div class="cuatro"><a class="btn" href="#/pagos/${mes}">${ic("pago")}Pago</a><button class="btn sec" onclick="movimiento('gasto')">${ic("gasto")}Gasto</button>
       <button class="btn sec" onclick="movimiento('personal')">${ic("gasto")}Personal</button><button class="btn sec" onclick="movimiento('prestamo')">${ic("mas")}Préstamo</button></div>
-    <button class="mic-card" onclick="escuchar()" aria-label="Dime qué registrar">${MIC_SVG}<div><b>Dime qué registrar</b><small>Ej. «Rosa pagó 8 mil en efectivo»</small></div></button>
     ${guiaArranque()}
     <h2>Hoy hay que ver ${A.length ? "(" + A.length + ")" : ""}</h2>
     ${listaAlertas(A)}
@@ -3078,11 +3077,11 @@ function cierreDe(mes) {
   const ingresos = pagosMes.reduce((s, p) => s + Number(p.monto || 0), 0) + histIngresos;
   const gastos = gastosMes.reduce((s, g) => s + Number(g.monto || 0), 0) + histGastos;
   const reparaciones = repMes.reduce((s, r) => s + Number(r.costo || 0), 0);
-  const personalesLista = (E.gastosPersonales || []).filter(g => g.mes === mes).map(g => ({ concepto: g.concepto, monto: Number(g.monto || 0), nota: g.nota || "" }));
+  const personalesLista = (E.gastosPersonales || []).filter(g => g.mes === mes).map(g => ({ id: g.id, concepto: g.concepto, monto: Number(g.monto || 0), nota: g.nota || "" }));
   const personales = personalesLista.reduce((s, g) => s + g.monto, 0);
   return {
     mes, esperado, cobradoRentas, falta: esperado - cobradoRentas, ingresos, gastos, reparaciones, utilidad: ingresos - gastos - reparaciones,
-    personales, personalesLista, porEntregar: ingresos - gastos - reparaciones - personales,
+    personales, personalesLista, porEntregar: reporteDe(periodoDe(mes)).saldo, // Igual que el reporte: lo personal no se resta (Sergio, 29 nov 2026: «el cierre de mes, que quede igual que en el reporte»).
     historico: hist ? { ingresos: hist.ingresos, gastos: hist.gastos, entregado: hist.entregado, nota: hist.nota || "" } : null,
     rentas: rentas.map(r => ({ local: nombreLocal(r.l), inquilino: r.c.inquilino.nombre, renta: r.x.renta, recargo: r.x.recargo, total: r.x.total, pagado: r.x.pagado, saldo: r.x.saldo, estado: r.x.estado })),
     pagos: pagosMes.map(p => ({ fecha: p.fecha, local: nombreLocal(local(E.contratos.find(c => c.id === p.contratoId).localId)), inquilino: E.contratos.find(c => c.id === p.contratoId).inquilino.nombre, mesRenta: p.mes, monto: Number(p.monto || 0), forma: p.forma || "" })),
@@ -3107,6 +3106,21 @@ async function reabrirMes(mes) {
 // El cierre se descarga con el formato de la hoja de Sandra (Sergio, 28 nov 2026). Si el mes está cerrado, sale la copia guardada.
 function exportarCierreCSV(mes) { reporteArchivo("csv", reporteVivo(periodoDe(mes))); }
 function exportarCierrePDF(mes) { reporteArchivo("pdf", reporteVivo(periodoDe(mes))); }
+// Gastos del Excel mal separados: se pasan de local a personal y al revés (Sergio, 29 nov 2026: «se separaron por palabra y puede haber errores, arréglalo»).
+async function histAPersonal(mes, i) {
+  const h = (E.historico || {})[mes]; const g = h && h.gastos[i]; if (!g) return;
+  if (!confirm(`¿«${g.concepto}» (${pesos(g.monto)}) es gasto personal? Sale de los gastos de los locales.`)) return;
+  h.gastos.splice(i, 1);
+  E.gastosPersonales.push({ id: "P" + uid(), mes, concepto: g.concepto, monto: Number(g.monto || 0), nota: g.nota || "", delExcel: true });
+  await guardar(); render();
+}
+async function personalALocal(id) {
+  const g = E.gastosPersonales.find(x => x.id === id); const h = g && (E.historico || {})[g.mes]; if (!h) return;
+  if (!confirm(`¿«${g.concepto}» (${pesos(g.monto)}) es gasto de los locales? Sale de los personales.`)) return;
+  E.gastosPersonales = E.gastosPersonales.filter(x => x.id !== id);
+  h.gastos.push({ concepto: g.concepto, monto: Number(g.monto || 0), nota: g.nota || "" });
+  await guardar(); render();
+}
 function vCierre(arg) {
   const mes = /^\d{4}-\d{2}$/.test(arg || "") ? arg : sumarMeses(mesActual(), -1);
   const cerrado = cierreGuardado(mes), d = cierreVista(mes);
@@ -3127,10 +3141,10 @@ function vCierre(arg) {
     <div class="card">${d.pagos.length ? d.pagos.map(p => `<div class="fila"><div><b>${esc(p.inquilino)}</b><small>${fechaBonita(p.fecha)} · ${esc(p.local)} · ${esc(p.forma)}</small></div><span>${pesos(p.monto)}</span></div>`).join("") : '<div class="vacio">Sin pagos</div>'}</div>
     ${d.historico ? `<h2>Cobrado según el Excel (${d.historico.ingresos.length})</h2><div class="card">${d.historico.ingresos.map(x => `<div class="fila"><div><b>${esc(x.concepto)}</b><small>${esc(x.plaza)}${x.nota ? " · " + esc(x.nota) : ""}</small></div><span>${x.monto ? pesos(x.monto) : chip(["Sin pago", "a"])}</span></div>`).join("")}${d.historico.entregado ? `<div class="dato"><span>Entregado según el Excel</span><b>${pesos(d.historico.entregado)}</b></div>` : ""}</div>` : ""}
     <h2>Gastos de los locales y reparaciones</h2>
-    <div class="card">${[...d.gastosLista.map(g => ({ t: g.concepto, s: [g.plaza, fechaBonita(g.fecha)].filter(Boolean).join(" · "), m: g.monto })), ...d.reparacionesLista.map(r => ({ t: r.titulo, s: `${r.local} · ${fechaBonita(r.fecha)}`, m: r.costo }))].concat((d.historico ? d.historico.gastos : []).map(g => `<div class="fila"><div><b>${esc(g.concepto)}</b><small>Del Excel${g.nota ? " · " + esc(g.nota) : ""}</small></div><span>${pesos(g.monto)}</span></div>`)).map(x => typeof x === "string" ? x : `<div class="fila"><div><b>${esc(x.t)}</b><small>${esc(x.s)}</small></div><span>${pesos(x.m)}</span></div>`).join("") || '<div class="vacio">Sin gastos</div>'}</div>
+    <div class="card">${[...d.gastosLista.map(g => ({ t: g.concepto, s: [g.plaza, fechaBonita(g.fecha)].filter(Boolean).join(" · "), m: g.monto })), ...d.reparacionesLista.map(r => ({ t: r.titulo, s: `${r.local} · ${fechaBonita(r.fecha)}`, m: r.costo }))].concat((d.historico ? d.historico.gastos : []).map((g, i) => `<div class="fila"><div><b>${esc(g.concepto)}</b><small>Del Excel${g.nota ? " · " + esc(g.nota) : ""}</small></div><div class="fila-der"><span>${pesos(g.monto)}</span>${cerrado ? "" : `<button type="button" class="btn sec chico mover" onclick="histAPersonal('${mes}',${i})">Es personal</button>`}</div></div>`)).map(x => typeof x === "string" ? x : `<div class="fila"><div><b>${esc(x.t)}</b><small>${esc(x.s)}</small></div><span>${pesos(x.m)}</span></div>`).join("") || '<div class="vacio">Sin gastos</div>'}</div>
     <h2>Gastos personales (${(d.personalesLista || []).length})</h2>
-    <div class="card">${(d.personalesLista || []).map(g => `<div class="fila"><div><b>${esc(g.concepto)}</b>${g.nota ? `<small>${esc(g.nota)}</small>` : ""}</div><span>${pesos(g.monto)}</span></div>`).join("") || '<div class="vacio">Sin gastos personales</div>'}
-      <div class="dato"><span>Total personales</span><b>${pesos(d.personales || 0)}</b></div><div class="dato"><span>Queda por entregar</span><b>${pesos(d.porEntregar ?? d.utilidad)}</b></div>
+    <div class="card">${(d.personalesLista || []).map(g => `<div class="fila"><div><b>${esc(g.concepto)}</b>${g.nota ? `<small>${esc(g.nota)}</small>` : ""}</div><div class="fila-der"><span>${pesos(g.monto)}</span>${!cerrado && g.id && (E.historico || {})[mes] ? `<button type="button" class="btn sec chico mover" onclick="personalALocal('${g.id}')">Es del local</button>` : ""}</div></div>`).join("") || '<div class="vacio">Sin gastos personales</div>'}
+      <div class="dato"><span>Total personales</span><b>${pesos(d.personales || 0)}</b></div><div class="dato"><span>Queda por entregar (como el reporte)</span><b>${pesos(reporteVivo(periodoDe(mes)).entregado)}</b></div>
       <a class="btn sec chico" href="#/personales/${mes}">Ver o agregar gastos personales</a></div>
     ${cerrado ? `<button class="btn sec" onclick="reabrirMes('${mes}')">${ic("ajustes")}Reabrir el mes</button>` : `<button class="btn" onclick="cerrarMes('${mes}')">${ic("pdf")}Cerrar el mes</button>`}
     <a class="btn sec" href="#/reporte/${mes}">${ic("gasto")}Ver como la hoja de Sandra</a>
@@ -3398,7 +3412,7 @@ function render() {
   document.body.dataset.ruta = vistas[ruta] ? ruta : "inicio";
   (vistas[ruta] || vInicio)();
   const tab = { local: "locales", vacios: "inicio", rentar: "locales", gastos: "mas", reporte: "mas", banco: "mas", respaldo: "mas", drive: "mas", calendario: "pagos", cierre: "mas", ajustes: "mas", plazas: "mas", avisos: "inicio", personales: "mas", prestamos: "mas", categorias: "mas", recordatorios: "pagos", activos: "mas", activo: "mas", vencimientos: "mas", calificacion: "mas" }[ruta] || ruta || "inicio";
-  const mic = document.getElementById("mic"); if (mic) mic.style.display = ruta === "" || ruta === "inicio" ? "none" : "";
+  const mic = document.getElementById("mic"); if (mic) mic.style.display = ""; // En todas las pantallas, siempre en el mismo lugar (Sergio, 29 nov 2026: «El micrófono se queda en todas las pantallas en el mismo lugar»).
   pintarCampana();
   document.querySelectorAll("nav a").forEach(a => a.classList.toggle("on", a.dataset.t === tab));
 }

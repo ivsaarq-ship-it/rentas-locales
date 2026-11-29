@@ -9,7 +9,7 @@
 --rojo:#B3261E;--rojo2:#FCE8E6;--amar:#7A5200;--amar2:#FFF2CC;--verde:#1E6B45;--verde2:#C9F2E1;--gris2:#EADCEC;--gris3:#4C4560;--wa:#1E7F45}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html{font-size:16px}
-body{margin:0;background:transparent;font-family:Figtree,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--txt);padding-bottom:calc(24px + env(safe-area-inset-bottom))}
+body{margin:0;background:transparent;font-family:Figtree,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--txt);padding-bottom:calc(100px + env(safe-area-inset-bottom))}
 a{color:inherit;text-decoration:none}
 svg.i{width:22px;height:22px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 header{background:url(fondos/encabezado.svg?v=28) right bottom/auto 100% no-repeat,var(--cielo);color:var(--txt);padding:14px 12px 14px;display:flex;align-items:center;gap:4px}
@@ -439,3 +439,5 @@ input:focus,select:focus,textarea:focus{outline-color:var(--p-turq-osc)}
 details.quitados summary{min-height:48px;display:flex;align-items:center;cursor:pointer;color:var(--p-mor);list-style:none}
 details.quitados summary::before{content:"▸";margin-right:8px;transition:transform .2s} details.quitados[open] summary::before{transform:rotate(90deg)}
 details.quitados summary::-webkit-details-marker{display:none}
+.btn.mover{width:auto;min-height:36px;padding:4px 10px;font-size:12px;margin-top:0}
+.mic-fab{background:linear-gradient(135deg,var(--p-turq),var(--p-turq-osc));box-shadow:0 6px 18px rgba(31,138,148,.4)}
