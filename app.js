@@ -323,7 +323,21 @@ function alertasTodas() {
 const claveAlerta = x => (x[1] + " " + x[2]).replace(/[\d,.$]+/g, "#");
 const alertasFijas = x => /#\/(drive|respaldo)/.test(x[3]);
 function alertas() { const h = E.alertasHechas || {}; return alertasTodas().filter(x => alertasFijas(x) || !h[claveAlerta(x)]); }
-function alertasOcultas() { const h = E.alertasHechas || {}; return alertasTodas().filter(x => !alertasFijas(x) && h[claveAlerta(x)]); }
+// Papelera: lo completado o borrado se queda 30 días para volver a mostrarlo; después se borra solo (Sandra, 29 nov 2026: «las envie a papelera y las borre luego de 30 dias»).
+const DIAS_PAPELERA = 30;
+const enPapelera = r => r && !r.definitivo && diasEntre(r.dia, hoyISO()) < DIAS_PAPELERA;
+function alertasOcultas() { const h = E.alertasHechas || {}; return alertasTodas().filter(x => !alertasFijas(x) && enPapelera(h[claveAlerta(x)])); }
+// Pasados 30 días: ya no sale en la papelera ni regresa; si el aviso ya no existe, se borra el registro.
+function vaciarPapelera() {
+  const h = E.alertasHechas || {}; let cambio = false;
+  const vivas = new Set(alertasTodas().map(claveAlerta));
+  for (const [k, r] of Object.entries(h)) {
+    if (r.definitivo || diasEntre(r.dia, hoyISO()) < DIAS_PAPELERA) continue;
+    if (vivas.has(k)) r.definitivo = true; else delete h[k];
+    cambio = true;
+  }
+  return cambio;
+}
 // Avisos de arriba (campana con número rojo): contratos vencidos o por vencer e incongruencias.
 function avisos() {
   const hoy = hoyISO(), V = [], I = [];
@@ -355,9 +369,9 @@ let ALERTAS_MOSTRADAS = [], OCULTAS_MOSTRADAS = [];
 // Una fila de aviso: abre la ficha; el ⋮ marca como hecha o borra; el verde manda WhatsApp.
 function filaAlerta(x, i) {
   const [t, tit, det, ir, wa] = x;
-  const aviso = `<a class="al ${t}" href="${ir}"><span class="ic">${ic(iconoAlerta(tit))}</span><div>${esc(tit)}<em>${esc(det)}</em></div>${ic("flecha")}</a>`;
+  const aviso = `<a class="al ${t}" href="${ir}" draggable="false"><span class="ic">${ic(iconoAlerta(tit))}</span><div>${esc(tit)}<em>${esc(det)}</em></div>${ic("flecha")}</a>`;
   const mas = alertasFijas(x) ? "" : `<button class="al-wa al-mas" onclick="menuAlerta(${i})" aria-label="Opciones: marcar como hecha o borrar">⋮</button>`;
-  return `<div class="al-fila">${aviso}${wa ? `<button class="al-wa" onclick="avisoWA('${wa[0]}','${wa[1]}')" aria-label="Avisar por WhatsApp: ${esc(tit)}">${ic("wa")}</button>` : ""}${mas}</div>`;
+  return `<div class="al-fila"${alertasFijas(x) ? "" : ` data-i="${i}"`}>${aviso}${wa ? `<button class="al-wa" onclick="avisoWA('${wa[0]}','${wa[1]}')" aria-label="Avisar por WhatsApp: ${esc(tit)}">${ic("wa")}</button>` : ""}${mas}</div>`;
 }
 function listaAlertas(rows) {
   ALERTAS_MOSTRADAS = rows;
@@ -369,7 +383,8 @@ function listaAlertas(rows) {
     ${venc.length ? `<details class="grupo-al venc"${venc.some(([x]) => x[0] === "r") ? " open" : ""}><summary>Vencimientos <span class="globo">${venc.length}</span></summary>${venc.map(([x, i]) => filaAlerta(x, i)).join("")}<a class="btn sec chico" href="#/vencimientos">Ver por etapas</a></details>` : ""}
     ${exp.length ? `<details class="grupo-al"><summary>Expedientes incompletos (${exp.length})</summary>${exp.map(([x, i]) => filaAlerta(x, i)).join("")}</details>` : ""}
     ${rows.length ? "" : '<div class="card vacio">Todo en orden</div>'}
-    ${ocultas ? `<button class="btn sec chico" onclick="verOcultas()">Ocultas (${ocultas})</button>` : ""}`;
+    ${rows.some(x => !alertasFijas(x)) ? '<p class="sub desliza">Desliza un aviso: a la derecha = hecho ✓, a la izquierda = borrar 🗑️</p>' : ""}
+    ${ocultas ? `<button class="btn sec chico" onclick="verOcultas()">🗑️ Papelera (${ocultas})</button>` : ""}`;
 }
 function vAvisos() {
   const A = alertas(), rev = (E.avisos || []).filter(x => x.revisado);
@@ -390,9 +405,37 @@ async function ocultarAlerta(i, motivo) {
   E.alertasHechas[claveAlerta(x)] = { motivo, dia: hoyISO() };
   await guardar(); cerrarHoja(); render();
 }
+// Deslizar un aviso: derecha = hecho, izquierda = borrar (Sandra, 29 nov 2026). Se va a la papelera.
+(() => {
+  let fila = null, x0 = 0, y0 = 0, dx = 0, movio = false;
+  const suelta = () => { if (!fila) return; fila.classList.remove("desl-d", "desl-i"); fila.firstElementChild.style.transform = ""; fila = null; };
+  document.addEventListener("pointerdown", e => {
+    const f = e.target.closest(".al-fila[data-i]"); if (!f || e.target.closest("button")) return;
+    fila = f; x0 = e.clientX; y0 = e.clientY; dx = 0; movio = false;
+  });
+  document.addEventListener("pointermove", e => {
+    if (!fila) return;
+    dx = e.clientX - x0;
+    if (!movio && Math.abs(e.clientY - y0) > Math.abs(dx) && Math.abs(e.clientY - y0) > 8) return suelta();
+    if (Math.abs(dx) > 10) movio = true;
+    if (!movio) return;
+    fila.firstElementChild.style.transform = `translateX(${dx}px)`;
+    fila.classList.toggle("desl-d", dx > 0); fila.classList.toggle("desl-i", dx < 0);
+  });
+  const fin = async () => {
+    if (!fila) return;
+    const f = fila, i = Number(f.dataset.i), d = dx, m = movio;
+    if (m) { const tapa = ev => { ev.preventDefault(); ev.stopPropagation(); }; f.addEventListener("click", tapa, { capture: true, once: true }); setTimeout(() => f.removeEventListener("click", tapa, { capture: true }), 400); }
+    const umbral = Math.min(110, f.offsetWidth * 0.3);
+    if (m && Math.abs(d) > umbral) { fila = null; f.firstElementChild.style.transform = `translateX(${d > 0 ? "" : "-"}110%)`; await ocultarAlerta(i, d > 0 ? "hecha" : "borrada"); }
+    else suelta();
+  };
+  document.addEventListener("pointerup", fin);
+  document.addEventListener("pointercancel", suelta);
+})();
 function verOcultas() {
   OCULTAS_MOSTRADAS = alertasOcultas();
-  hoja(`<p class="sub" style="font-weight:400">Ya los quitaste. «Volver a mostrar» los regresa.</p>` + (OCULTAS_MOSTRADAS.map((x, j) => `<div class="fila"><div><b>${esc(x[1])}</b><small>${esc(x[2])} · ${E.alertasHechas[claveAlerta(x)].motivo}</small></div><button class="btn sec chico" onclick="restaurarOculta(${j})">Volver a mostrar</button></div>`).join("") || '<div class="vacio">No hay ocultos</div>'), "Avisos ocultos");
+  hoja(`<p class="sub" style="font-weight:400">Avisos hechos o borrados. Se borran solos a los ${DIAS_PAPELERA} días. «Volver a mostrar» los regresa.</p>` + (OCULTAS_MOSTRADAS.map((x, j) => `<div class="fila"><div><b>${esc(x[1])}</b><small>${esc(x[2])} · ${E.alertasHechas[claveAlerta(x)].motivo} · se borra en ${DIAS_PAPELERA - diasEntre(E.alertasHechas[claveAlerta(x)].dia, hoyISO())} días</small></div><button class="btn sec chico" onclick="restaurarOculta(${j})">Volver a mostrar</button></div>`).join("") || '<div class="vacio">La papelera está vacía</div>'), "Papelera");
 }
 async function restaurarOculta(j) {
   const x = OCULTAS_MOSTRADAS[j]; if (!x) return;
@@ -3468,6 +3511,7 @@ window.addEventListener("hashchange", () => {
   E = await tx("estado", "readonly", s => s.get("principal"));
   // Sin fecha de cambio: un aparato nuevo toma los datos de Drive sin preguntar.
   if (!E) { E = estadoInicial(); await guardarLocal(); } else migrar(E);
+  try { if (vaciarPapelera()) await guardarLocal(); } catch (e) { /* la papelera se vacía en la siguiente apertura */ }
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
   render();
   if ("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js");

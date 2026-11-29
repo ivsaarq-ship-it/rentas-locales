@@ -444,3 +444,9 @@ details.quitados summary::-webkit-details-marker{display:none}
 .origen{position:fixed;inset:0;z-index:50;background:rgba(42,35,51,.45);display:flex;align-items:flex-end;justify-content:center}
 .origen-caja{background:linear-gradient(160deg,#FFFFFF,#EAFBF4);border-radius:22px 22px 0 0;padding:18px 16px calc(18px + env(safe-area-inset-bottom));width:100%;max-width:520px}
 .origen-caja b{display:block;color:var(--p-mor);font-size:17px;margin-bottom:4px}
+.al-fila[data-i]{position:relative;touch-action:pan-y;border-radius:16px}
+.al-fila[data-i] > .al{transition:transform .15s;position:relative;z-index:1}
+.al-fila.desl-d{background:linear-gradient(90deg,#B9EBCF,transparent 70%)} .al-fila.desl-d::before{content:"✓ Hecho";position:absolute;left:14px;top:50%;transform:translateY(-50%);font-weight:800;color:#1B6B4A}
+.al-fila.desl-i{background:linear-gradient(270deg,#F1D3EE,transparent 70%)} .al-fila.desl-i::after{content:"Borrar 🗑️";position:absolute;right:14px;top:50%;transform:translateY(-50%);font-weight:800;color:var(--p-mag)}
+.sub.desliza{font-weight:400;font-size:12px;text-align:center;margin:4px 0 8px}
+.al-fila.desl-d > button,.al-fila.desl-i > button{visibility:hidden}
