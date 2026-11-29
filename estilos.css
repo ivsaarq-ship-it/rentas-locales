@@ -320,7 +320,8 @@ main{padding-bottom:104px}
 .drop-on{outline:3px dashed var(--mor);outline-offset:3px}
 
 /* v23: reporte con los colores de la hoja de Sandra, activos, vencimientos y calificación */
-:root{--h-mes:#FF00FF;--h-ing:#8E7CC3;--h-ing2:#B4A7D6;--h-gas:#6D9EEB;--h-gas2:#A4C2F4;--h-deu:#00FF00;--h-sal:#46BDC6;--h-vacio:#CCCCCC;--h-debe:#B6F2D3;--h-plaza:#ECE8F6}
+/* Reporte con la paleta de la app (Sergio, 29 nov 2026: «esos colores no van … de la paleta de la app»). */
+:root{--h-mes:#A13DA5;--h-ing:#C2A9C8;--h-ing2:#C2A9C8;--h-gas:#6FD0D6;--h-gas2:#C4ECEE;--h-deu:#E6DAE9;--h-debo:#C9F2E1;--h-sal:#1F8A94;--h-vacio:#DCD3DE;--h-debe:#C9F2E1;--h-plaza:#F4EFF6}
 .verde{color:var(--verde)} .ambar{color:var(--amar)}
 .rep-tipo{grid-template-columns:1fr 1fr}
 .rep{background:#fff;border:1px solid var(--borde);border-radius:16px;padding:10px;margin:0 0 10px}
@@ -450,3 +451,27 @@ details.quitados summary::-webkit-details-marker{display:none}
 .al-fila.desl-i{background:linear-gradient(270deg,#F1D3EE,transparent 70%)} .al-fila.desl-i::after{content:"Borrar 🗑️";position:absolute;right:14px;top:50%;transform:translateY(-50%);font-weight:800;color:var(--p-mag)}
 .sub.desliza{font-weight:400;font-size:12px;text-align:center;margin:4px 0 8px}
 .al-fila.desl-d > button,.al-fila.desl-i > button{visibility:hidden}
+
+.rep-mes,.rep-año{background:linear-gradient(135deg,var(--p-mag),var(--p-mor));color:#fff}
+.rep-t tr.r-sal td{background:linear-gradient(135deg,var(--p-turq),var(--p-turq-osc));color:#fff}
+.rep-t.ing th{color:var(--p-mor)}
+.rep-t tr.debo-f td{background:var(--h-debo)} .sw.debo{background:var(--h-debo)}
+.rep-t tr.r-ing td{background:var(--mor);color:#fff}
+.rep-t.ing tr.tot td{background:var(--mor);color:#fff}
+/* Escritorio lo más ancho posible y la hoja impresa en una sola carta (Sergio, 29 nov 2026). */
+@media (min-width:900px){main{max-width:none;margin:0}}
+@media print{
+  @page{size:letter;margin:8mm}
+  nav,header,.mesnav,.btn,.rep-ent,.rep-ley,#mic,.mic,.sub,button.btn{display:none!important}
+  body{background:#fff!important} main{padding:0!important;max-width:none!important}
+  .rep{border:0;padding:0;margin:0} .rep-cols{grid-template-columns:1fr 1fr!important;gap:8px}
+  .rep-t{font-size:9px} .rep-t td{padding:2px 4px} .rep-t td small,.rep-t td.nota{font-size:7.5px}
+  .rep-t th{padding:3px} .rep-mes,.rep-año{font-size:12px;padding:3px}
+  *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+}
+@media print{
+  body::before,body::after,.rep-tipo,.filtros{display:none!important}
+  .rep-t td{padding:1px 4px;line-height:1.15} .rep-t td small{display:inline;margin-left:4px;font-size:7px}
+  .rep-t tr.rep-plaza td{font-size:7.5px;padding:1px 4px} .rep-link{min-height:0;text-decoration:none}
+  .rep-cab{margin:0 0 4px} .rep-cols{margin-bottom:4px} h2{display:none}
+}
