@@ -1017,6 +1017,11 @@ function vLocal(id) {
     }).join("") : '<div class="vacio">Aún no hay meses por cobrar</div>'}</div>`;
   }
 
+  // Medidas del local: m² y plano en PDF o foto (Sergio, 29 nov 2026: «Agregar sección para subir PDF de cada local con sus medidas y otro campo para poner m2»).
+  h += `<h2>Medidas y plano</h2><div class="card">
+    <label>m² del local<input type="text" inputmode="decimal" value="${esc(l.m2 || "")}" placeholder="Ej. 45.5" aria-label="m² del local" onchange="m2Local('${id}',this.value)"></label>
+    <div class="sub">Plano con medidas (PDF o foto)</div>
+    <div class="fotos">${miniaturas(l.plano)}${botonFoto("planoLocal", l.plano, `fotoLocal('${id}','plano')`, "Agregar plano del local")}</div></div>`;
   // Documentos para su licencia (Sandra los junta y los manda por WhatsApp; no se da seguimiento)
   const fl = l.fotosLicencia || [];
   h += `<h2>Documentos para su licencia</h2><div class="card">
@@ -2574,7 +2579,7 @@ function vActivo(id) {
       ${llenos.map(f => `<div class="dato"><span>${esc(f.n)}</span>${textoCampo(p, f)}</div>`).join("")}
       ${p.notas ? `<div class="dato"><span>Notas</span>${esc(p.notas)}</div>` : ""}
       <button class="btn sec chico" onclick="editarPlaza('${p.id}')">${faltan ? `Completar datos (faltan ${faltan})` : "Editar datos"}</button></div>
-    <details class="grupo-al m2-locales"${m2Abierto ? " open" : ""} ontoggle="m2Abierto=this.open"><summary>m², plano y dibujo de cada local <span class="globo gris">${N.ls.filter(l => Number(l.m2)).length} de ${N.locales}</span></summary>
+    <details class="grupo-al m2-locales"${m2Abierto ? " open" : ""} ontoggle="m2Abierto=this.open"><summary>▸ m² y plano de cada local (toca para abrir) <span class="globo gris">${N.ls.filter(l => Number(l.m2)).length} de ${N.locales}</span></summary>
       ${N.ls.map(l => `<div class="card m2-local"><div class="m2-cab"><b>${esc(l.numero)}</b><label>m²<input type="text" inputmode="decimal" value="${esc(l.m2 || "")}" placeholder="0" aria-label="m² del local ${esc(l.numero)}" onchange="m2Local('${l.id}',this.value)"></label></div>
         <div class="fotos">${miniaturas(l.plano)}${botonFoto("planoLocal", l.plano, `fotoLocal('${l.id}','plano')`, "Agregar plano o dibujo del local " + l.numero)}</div></div>`).join("") || '<div class="vacio">Sin locales</div>'}</details>
     <div class="cifras"><div><span>Renta al mes</span><b>${pesos(N.renta)}</b></div><div><span>Renta por m²</span><b>${N.rentaM2 ? pesos(N.rentaM2) : "—"}</b></div><div><span>Rinde al año</span><b>${N.rinde ? N.rinde.toFixed(1) + " %" : "—"}</b></div></div>
@@ -2599,12 +2604,12 @@ function editarPlaza(id) {
 // Datos que se piden en cada inmueble: Sandra los agrega o los quita (lo ya escrito no se borra).
 function editarCamposActivo() {
   const cs = camposActivo(), vis = cs.filter(f => !f.quitado), quitados = cs.filter(f => f.quitado);
-  hoja(`<p class="sub" style="font-weight:400">Se piden en cada inmueble. Quita los que no uses o agrega los tuyos. Lo ya escrito no se borra.</p>
-    <div class="card">${vis.map(f => `<div class="fila"><div><b>${esc(f.n)}</b><small>${TIPOS_CAMPO[f.t || ""]}</small></div><button type="button" class="ic-btn" onclick="quitarCampoActivo('${f.k}')" aria-label="Quitar ${esc(f.n)}">🗑️</button></div>`).join("") || '<div class="vacio">No se pide ningún dato</div>'}</div>
+  hoja(`<p class="sub" style="font-weight:400">Se piden en cada inmueble. Quita los que no uses o agrega los tuyos. Deja presionado un dato para cambiarlo. Lo ya escrito no se borra.</p>
+    <div class="card">${vis.map(f => `<div class="fila" data-campo="${f.k}"><div><b>${esc(f.n)}</b><small>${TIPOS_CAMPO[f.t || ""]}</small></div><button type="button" class="ic-btn" onclick="quitarCampoActivo('${f.k}')" aria-label="Quitar ${esc(f.n)}">🗑️</button></div>`).join("") || '<div class="vacio">No se pide ningún dato</div>'}</div>
     <form id="fcampo"><label>Nuevo dato<input name="n" placeholder="Ej. Número de medidor de luz" required></label>
       <label>Tipo<select name="t">${Object.entries(TIPOS_CAMPO).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></label>
       <button class="btn">Agregar</button></form>
-    ${quitados.length ? `<div class="sub">Quitados</div><div class="card">${quitados.map(f => `<div class="fila"><div><b>${esc(f.n)}</b></div><button type="button" class="btn sec chico" onclick="ponerCampoActivo('${f.k}')">Volver a pedir</button></div>`).join("")}</div>` : ""}`, "Datos de los inmuebles");
+    ${quitados.length ? `<details class="card quitados"><summary><b>Quitados (${quitados.length})</b></summary>${quitados.map(f => `<div class="fila"><div><b>${esc(f.n)}</b></div><button type="button" class="btn sec chico" style="width:auto;flex:none;margin-top:0" onclick="ponerCampoActivo('${f.k}')">Volver a pedir</button></div>`).join("")}</details>` : ""}`, "Datos de los inmuebles");
   $("#fcampo").onsubmit = async ev => {
     ev.preventDefault();
     const d = Object.fromEntries(new FormData(ev.target)), n = String(d.n || "").trim();
@@ -2612,6 +2617,30 @@ function editarCamposActivo() {
     const ya = cs.find(f => f.n.toLowerCase() === n.toLowerCase());
     if (ya && !ya.quitado) return alert("Ya se pide ese dato.");
     if (ya) delete ya.quitado; else cs.push({ k: "c_" + uid(), n, ...(d.t ? { t: d.t } : {}) });
+    await guardar(); editarCamposActivo();
+  };
+  // Dejar presionado un dato abre su edición (Sergio, 29 nov 2026: «Que ese sea editable dejándolo presionado»).
+  document.querySelectorAll("#hoja-cuerpo [data-campo]").forEach(el => {
+    let t = null;
+    const fin = () => { clearTimeout(t); t = null; };
+    el.addEventListener("pointerdown", e => { if (e.target.closest("button")) return; fin(); t = setTimeout(() => { t = null; cambiarCampoActivo(el.dataset.campo); }, 550); });
+    ["pointerup", "pointerleave", "pointercancel", "pointermove"].forEach(n => el.addEventListener(n, e => { if (n !== "pointermove" || Math.abs(e.movementX) + Math.abs(e.movementY) > 6) fin(); }));
+    el.addEventListener("contextmenu", e => e.preventDefault());
+    el.style.userSelect = "none"; el.style.webkitUserSelect = "none";
+  });
+}
+function cambiarCampoActivo(k) {
+  const cs = camposActivo(), f = cs.find(x => x.k === k); if (!f) return;
+  hoja(`<p class="sub" style="font-weight:400">Lo que ya escribiste en cada inmueble se conserva.</p>
+    <form id="fcambia"><label>Nombre del dato<input name="n" value="${esc(f.n)}" required></label>
+      <label>Tipo<select name="t">${Object.entries(TIPOS_CAMPO).map(([v, x]) => `<option value="${v}"${(f.t || "") === v ? " selected" : ""}>${x}</option>`).join("")}</select></label>
+      <button class="btn">Guardar</button><button type="button" class="btn sec" onclick="editarCamposActivo()">Cancelar</button></form>`, "Cambiar dato");
+  $("#fcambia").onsubmit = async ev => {
+    ev.preventDefault();
+    const d = Object.fromEntries(new FormData(ev.target)), n = String(d.n || "").trim();
+    if (!n) return;
+    if (cs.some(x => x !== f && x.n.toLowerCase() === n.toLowerCase())) return alert("Ya hay un dato con ese nombre.");
+    f.n = n; if (d.t) f.t = d.t; else delete f.t;
     await guardar(); editarCamposActivo();
   };
 }

@@ -1,5 +1,5 @@
 // Guarda la app para que abra sin internet.
-const CACHE = "rentas-v31";
+const CACHE = "rentas-v32";
 const ARCHIVOS = ["./", "index.html", "estilos.css?v=31", "datos.js", "app.js?v=26", "manifest.webmanifest", "icono.svg", "fondos/encabezado.svg?v=28", "fondos/campo-hortensias.webp", "icono-192.png", "lib/fuentes/caprasimo-latin-400-normal.woff2", "lib/fuentes/figtree-latin-400-normal.woff2", "lib/fuentes/figtree-latin-700-normal.woff2",
   "lib/jspdf.umd.min.js"];
 self.addEventListener("install", e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(ARCHIVOS)).then(() => self.skipWaiting())));
