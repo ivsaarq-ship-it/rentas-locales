@@ -1062,6 +1062,13 @@ function vLocal(id) {
       <div class="dos"><button class="btn" onclick="registrarPago('${c.id}')">Registrar pago</button><button class="btn wa" onclick="mensajesWA('${c.id}')">${ic("wa")}WhatsApp</button></div>
       <button class="btn sec chico" onclick="editarContrato('${c.id}')">Editar datos del inquilino</button></div>`;
 
+    // Pagos del contrato (antes del expediente: Sandra, 29 nov 2026)
+    const meses = mesesCobro(c).reverse().slice(0, 12);
+    h += `<h2>Pagos</h2><div class="card">${meses.length ? meses.map(m => {
+      const x = cargo(c, m);
+      return `<div class="fila" onclick="detalleCargo('${c.id}','${m}')"><div>${nombreMes(m)}<small>${x.pagado ? "Pagó " + pesos(x.pagado) : "Vence " + fechaBonita(x.fecha)}</small></div>${chip([x.estado, x.estado === "Pagado" ? "v" : x.estado === "Atrasado" ? "r" : "a"])}</div>`;
+    }).join("") : '<div class="vacio">Aún no hay meses por cobrar</div>'}</div>`;
+
     // Expediente
     h += `<h2>Expediente · ${DOCS_EXPEDIENTE.length - expedienteFaltan(c).length} de ${DOCS_EXPEDIENTE.length}</h2><div class="card">` +
       DOCS_EXPEDIENTE.map(d => {
@@ -1089,12 +1096,6 @@ function vLocal(id) {
       ${c.depositoDescuentos ? `<div class="dato"><span>Descuentos</span>${pesos(c.depositoDescuentos)}</div>` : ""}
       <button class="btn sec chico" onclick="editarDeposito('${c.id}')">Editar depósito</button></div>`;
 
-    // Pagos del contrato
-    const meses = mesesCobro(c).reverse().slice(0, 12);
-    h += `<h2>Pagos</h2><div class="card">${meses.length ? meses.map(m => {
-      const x = cargo(c, m);
-      return `<div class="fila" onclick="detalleCargo('${c.id}','${m}')"><div>${nombreMes(m)}<small>${x.pagado ? "Pagó " + pesos(x.pagado) : "Vence " + fechaBonita(x.fecha)}</small></div>${chip([x.estado, x.estado === "Pagado" ? "v" : x.estado === "Atrasado" ? "r" : "a"])}</div>`;
-    }).join("") : '<div class="vacio">Aún no hay meses por cobrar</div>'}</div>`;
   }
 
   // Medidas del local: m² y plano en PDF o foto (Sergio, 29 nov 2026: «Agregar sección para subir PDF de cada local con sus medidas y otro campo para poner m2»).
@@ -1133,19 +1134,26 @@ function vPagos(mes) {
   todos.sort((a, b) => orden[a.estado] - orden[b.estado] || a.fecha.localeCompare(b.fecha));
   const porCobrar = todos.filter(x => x.estado !== "Pagado"), pagados = todos.filter(x => x.estado === "Pagado");
   const cs = filtroPagos === "cobrar" ? porCobrar : pagados;
-  const total = todos.reduce((s, x) => s + x.total, 0), cobrado = todos.reduce((s, x) => s + Math.min(x.pagado, x.total), 0);
+  // Cobrado = todo lo que entró por las rentas del mes, aunque paguen de más (mes y depósito) (Sandra, 29 nov 2026). Falta = lo que aún deben.
+  const total = todos.reduce((s, x) => s + x.total, 0), cobrado = todos.reduce((s, x) => s + x.pagado, 0), falta = todos.reduce((s, x) => s + Math.max(0, x.saldo), 0);
+  // Atrasos: pagos recibidos este mes de meses anteriores (los que debían y ya pagaron).
+  const atrasos = E.pagos.filter(p => (p.fecha || "").startsWith(mes) && p.mes && p.mes < mes && E.contratos.some(c => c.id === p.contratoId)).sort((a, b) => b.fecha.localeCompare(a.fecha));
   const atr = todos.filter(x => x.estado === "Atrasado");
   const sinDatos = E.locales.filter(l => l.estado === "rentado" && !contratoActivo(l.id)).length;
   pantalla("Pagos", nombreMes(mes), `
     <div class="mesnav"><a href="#/pagos/${sumarMeses(mes, -1)}" aria-label="Mes anterior"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></a><b>${nombreMes(mes)}</b><a href="#/pagos/${sumarMeses(mes, 1)}" aria-label="Mes siguiente">${ic("flecha")}</a></div>
-    <div class="kpi"><div class="dato" style="padding:0"><span>Cobrado</span><span>Falta</span></div><div class="dato" style="padding:0"><b style="font-size:24px">${pesos(cobrado)}</b><b class="${total - cobrado ? "rojo" : ""}" style="font-size:20px">${pesos(total - cobrado)}</b></div><div class="barra"><i style="width:${total ? Math.round((cobrado / total) * 100) : 0}%"></i></div></div>
-    <div class="filtros"><button class="${filtroPagos === "cobrar" ? "on" : ""}" onclick="filtroPagos='cobrar';render()">Por cobrar (${porCobrar.length})</button><button class="${filtroPagos === "pagados" ? "on" : ""}" onclick="filtroPagos='pagados';render()">Pagados (${pagados.length})</button></div>
+    <div class="kpi"><div class="dato" style="padding:0"><span>Cobrado</span><span>Falta</span></div><div class="dato" style="padding:0"><b style="font-size:24px">${pesos(cobrado)}</b><b class="${falta ? "rojo" : ""}" style="font-size:20px">${pesos(falta)}</b></div><div class="barra"><i style="width:${total ? Math.min(100, Math.round(((total - falta) / total) * 100)) : 0}%"></i></div></div>
+    <div class="filtros"><button class="${filtroPagos === "cobrar" ? "on" : ""}" onclick="filtroPagos='cobrar';render()">Por cobrar (${porCobrar.length})</button><button class="${filtroPagos === "pagados" ? "on" : ""}" onclick="filtroPagos='pagados';render()">Pagados (${pagados.length})</button><button class="${filtroPagos === "atrasos" ? "on" : ""}" onclick="filtroPagos='atrasos';render()">Atrasos (${atrasos.length})</button></div>
     ${sinDatos ? `<div class="card aviso">${sinDatos} locales rentados aún sin datos del inquilino; no aparecen aquí.<a class="btn sec chico" href="#/locales">Capturarlos</a></div>` : ""}
-    <div class="card">${cs.length ? cs.map(x => {
+    ${filtroPagos === "atrasos" ? `<div class="card">${atrasos.length ? atrasos.map(p => {
+      const c = E.contratos.find(x => x.id === p.contratoId), l = local(c.localId) || {};
+      return `<div class="fila" onclick="detalleCargo('${c.id}','${p.mes}')">${giroIcono(c.giro || l.giro, l)}<div><b>${esc(c.inquilino.nombre)} · ${esc(l.numero || "")}</b><small>Pagó ${nombreMes(p.mes)} el ${fechaBonita(p.fecha)}</small></div><b>${pesos(p.monto)}</b></div>`;
+    }).join("") + `<div class="dato"><span>Total de atrasos cobrados</span><b>${pesos(atrasos.reduce((s, p) => s + Number(p.monto || 0), 0))}</b></div>` : '<div class="vacio">Nadie pagó atrasos este mes</div>'}</div>` :
+    `<div class="card">${cs.length ? cs.map(x => {
       const c = x.contrato, l = local(c.localId);
       const sub = x.estado === "Pagado" ? "Pagó " + fechaBonita(x.pagos[x.pagos.length - 1].fecha) : x.pagado ? `Pagó ${pesos(x.pagado)} de ${pesos(x.total)}` : `${pesos(x.total)} · gracia hasta ${fechaBonita(x.limite)}`;
       return `<div class="fila" onclick="detalleCargo('${c.id}','${mes}')">${giroIcono(c.giro || l.giro, l)}<div><b>${esc(c.inquilino.nombre)} · ${esc(l.numero)}</b><small>${esc(plaza(l.plazaId).nombre)} · ${sub}</small></div>${chip([x.estado, x.estado === "Pagado" ? "v" : x.estado === "Atrasado" ? "r" : "a"])}</div>`;
-    }).join("") : `<div class="vacio">${filtroPagos === "cobrar" ? "Nada por cobrar" : "Aún no hay pagos"}</div>`}</div>
+    }).join("") : `<div class="vacio">${filtroPagos === "cobrar" ? "Nada por cobrar" : "Aún no hay pagos"}</div>`}</div>`}
     ${porCobrar.length ? `<a class="btn wa" href="#/recordatorios/${mes}">${ic("wa")}Mandar recordatorios (${porCobrar.length})</a>` : ""}
     <a class="btn sec" href="#/calendario">${ic("cal")}Ver calendario de locales</a>
     <a class="btn sec" href="#/cierre">${ic("pdf")}Cierre de mes</a>
@@ -1163,7 +1171,8 @@ function detalleCargo(cid, mes) {
     <div class="dato"><span>${x.saldo > 0 ? "Aún debe" : "Saldo"}</span><b class="${x.saldo > 0 ? "rojo" : ""}">${pesos(x.saldo)}</b></div>
     ${x.pagos.map(p => `<div class="card pago"><div class="dato"><span>${fechaBonita(p.fecha)} · ${esc(p.forma)}</span>${pesos(p.monto)}</div>
       ${p.foto ? miniaturas([p.foto]) : ""}
-      <div class="tres"><button class="btn wa chico" onclick="reciboWA('${p.id}')">Recibo WhatsApp</button><button class="btn sec chico" onclick="reciboPDF('${p.id}')">Recibo PDF</button><button class="btn peligro chico" onclick="borrarPago('${p.id}')">Borrar</button></div></div>`).join("")}
+      <div class="tres"><button class="btn wa chico" onclick="reciboWA('${p.id}')">Recibo WhatsApp</button><button class="btn sec chico" onclick="reciboPDF('${p.id}')">Recibo PDF</button><button class="btn peligro chico" onclick="borrarPago('${p.id}')">Borrar</button></div>
+      <button class="btn sec chico" onclick="editarPago('${p.id}')">✏️ Editar pago</button></div>`).join("")}
     ${x.saldo > 0 ? `<div class="dos"><button class="btn" onclick="registrarPago('${cid}','${mes}')">Registrar pago</button><button class="btn sec" onclick="abonar('${cid}','${mes}')">${ic("mas")}Abono</button></div>` : ""}
     ${x.saldo > 0 ? `<button class="btn wa" onclick="recordarMes('${cid}','${mes}')">${ic("wa")}Recordarle por WhatsApp</button>` : ""}`, c.inquilino.nombre + " · " + nombreMes(mes));
 }
@@ -1248,6 +1257,23 @@ function registrarPago(cid, mes) {
       <button class="btn sec" onclick="reciboPDF('${p.id}')">Recibo en PDF</button>
       <button class="btn sec" onclick="cerrarHoja()">Listo</button>`, "Pago guardado");
     render();
+  };
+}
+// Editar un pago ya registrado: monto, fecha y forma (Sandra, 29 nov 2026: «Aqui agregar la opcion de editar»).
+function editarPago(pid) {
+  const p = E.pagos.find(x => x.id === pid); if (!p) return;
+  const c = E.contratos.find(x => x.id === p.contratoId);
+  const formas = ["Efectivo", "Transferencia", "Depósito"]; if (p.forma && !formas.includes(p.forma)) formas.push(p.forma);
+  hoja(`<form id="fep"><label>Monto<input name="monto" type="number" inputmode="decimal" step="any" value="${esc(p.monto)}" required></label>
+    <label>Fecha<input name="fecha" type="date" value="${esc(p.fecha)}" required></label>
+    <label>Forma de pago<select name="forma">${formas.map(f => `<option${f === p.forma ? " selected" : ""}>${esc(f)}</option>`).join("")}</select></label>
+    <button class="btn">Guardar cambios</button><button type="button" class="btn sec" onclick="detalleCargo('${p.contratoId}','${p.mes}')">Cancelar</button></form>`, "Editar pago · " + (c ? c.inquilino.nombre : ""));
+  $("#fep").onsubmit = async ev => {
+    ev.preventDefault();
+    const d = Object.fromEntries(new FormData(ev.target)), m = Number(d.monto);
+    if (!(m > 0)) return alert("Escribe el monto.");
+    Object.assign(p, { monto: m, fecha: d.fecha, forma: d.forma });
+    await guardar(); render(); detalleCargo(p.contratoId, p.mes);
   };
 }
 async function borrarPago(pid) {
