@@ -441,3 +441,6 @@ details.quitados summary::before{content:"▸";margin-right:8px;transition:trans
 details.quitados summary::-webkit-details-marker{display:none}
 .btn.mover{width:auto;min-height:36px;padding:4px 10px;font-size:12px;margin-top:0}
 .mic-fab{background:linear-gradient(135deg,var(--p-turq),var(--p-turq-osc));box-shadow:0 6px 18px rgba(31,138,148,.4)}
+.origen{position:fixed;inset:0;z-index:50;background:rgba(42,35,51,.45);display:flex;align-items:flex-end;justify-content:center}
+.origen-caja{background:linear-gradient(160deg,#FFFFFF,#EAFBF4);border-radius:22px 22px 0 0;padding:18px 16px calc(18px + env(safe-area-inset-bottom));width:100%;max-width:520px}
+.origen-caja b{display:block;color:var(--p-mor);font-size:17px;margin-bottom:4px}

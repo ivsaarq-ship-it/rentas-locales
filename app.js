@@ -449,11 +449,35 @@ function pedirFotos(multiple = true) {
       ok(ids);
     };
     if (arrastrados) { const a = arrastrados; arrastrados = null; return tomar(multiple ? a : a.slice(0, 1)); }
-    const i = document.createElement("input");
-    i.type = "file"; i.accept = "image/*,application/pdf"; i.multiple = multiple;
-    i.onchange = () => tomar([...i.files]);
-    i.click();
+    abrirArchivo(multiple, fs => tomar(fs));
   });
+}
+// En el celular primero pregunta de dónde: galería, cámara o PDF (Sandra, 29 nov 2026: «Que al subir una foto me mande directo a la galeria de mi cel. Me manda a archivos de Drive»).
+// Con fotos y PDF juntos, Android abre Archivos/Drive; separados, «Galería» abre las fotos del celular.
+const esCelular = () => window.matchMedia && matchMedia("(pointer:coarse)").matches;
+function abrirArchivo(multiple, cb) {
+  const abre = (accept, capture) => {
+    const i = document.createElement("input");
+    i.type = "file"; i.accept = accept; i.multiple = multiple && !capture;
+    if (capture) i.setAttribute("capture", "environment");
+    i.onchange = () => cb([...i.files]);
+    i.click();
+  };
+  if (!esCelular()) return abre("image/*,application/pdf");
+  const v = document.createElement("div");
+  v.className = "origen";
+  v.innerHTML = `<div class="origen-caja" role="dialog" aria-label="¿De dónde?"><b>¿De dónde?</b>
+    <button type="button" class="btn" data-o="g">${ic("foto")}Galería</button>
+    <button type="button" class="btn sec" data-o="c">${ic("foto")}Tomar foto</button>
+    <button type="button" class="btn sec" data-o="p">${ic("pdf")}PDF o archivo</button>
+    <button type="button" class="btn sec" data-o="x">Cancelar</button></div>`;
+  v.onclick = e => {
+    const o = e.target.closest("[data-o]"); if (!o && e.target !== v) return;
+    v.remove();
+    if (!o || o.dataset.o === "x") return;
+    if (o.dataset.o === "g") abre("image/*"); else if (o.dataset.o === "c") abre("image/*", true); else abre("application/pdf,image/*");
+  };
+  document.body.appendChild(v);
 }
 async function pintarMiniaturas(root = document) {
   for (const im of root.querySelectorAll("img[data-foto]")) {
@@ -466,7 +490,7 @@ const esINE = k => k === "ineInq" || k === "ineFia";
 function casillasINE(x, accion) {
   const una = (lado, et) => {
     const id = x && x[lado];
-    return `<button class="ine-casilla${id ? " llena" : ""}" onclick="${accion}('${lado}')" aria-label="${id ? "Cambiar" : "Subir"} ${et.toLowerCase()} de la INE">
+    return `<button class="ine-casilla${id ? " llena" : ""}" onclick="${id ? `verFoto('${id}')` : `${accion}('${lado}')`}" aria-label="${id ? "Ver, cambiar o reenviar" : "Subir"} ${et.toLowerCase()} de la INE">
       ${id ? (id[0] === "D" ? `<span class="mini pdf-tile">PDF</span>` : `<img class="mini" data-foto="${id}" alt="${et} de la INE">`) : ic("foto")}<span>${et}</span></button>`;
   };
   return `<div class="ine-casillas">${una("frente", "Frente")}${una("vuelta", "Vuelta")}</div>`;
@@ -490,10 +514,7 @@ async function pedirUnaFoto() {
   return new Promise(ok => {
     const tomar = async f => ok(f ? (f.type === "application/pdf" ? f : await comprimir(f)) : null);
     if (arrastrados) { const a = arrastrados; arrastrados = null; return tomar(a[0]); }
-    const i = document.createElement("input");
-    i.type = "file"; i.accept = "image/*,application/pdf";
-    i.onchange = () => tomar(i.files[0]);
-    i.click();
+    abrirArchivo(false, fs => tomar(fs[0]));
   });
 }
 // Escritorio: arrastrar una foto o un PDF a la casilla de un documento. Fuera de una casilla, el archivo no abre la página.
@@ -527,11 +548,28 @@ const miniaturas = ids => (ids || []).filter(Boolean).map(id => id[0] === "D" ? 
 async function verFoto(id) {
   const b = await leerFoto(id);
   if (!b) return;
-  if (id[0] === "D") return hoja(`<a class="btn" href="${URL.createObjectURL(b)}" target="_blank" rel="noopener">Abrir el PDF</a>
-    <div class="dos"><button class="btn sec" onclick="compartirFoto('${id}')">Compartir</button><button class="btn peligro" onclick="quitarFoto('${id}')">Borrar</button></div>`, "Documento PDF");
-  hoja(`<img src="${URL.createObjectURL(b)}" style="width:100%;border-radius:10px">
-    <div class="dos"><button class="btn sec" onclick="compartirFoto('${id}')">Compartir</button>
-    <button class="btn peligro" onclick="quitarFoto('${id}')">Borrar foto</button></div>`, "Foto");
+  // Ver, cambiar y reenviar (Sandra, 29 nov 2026: «Que una vez se suba la foto, me da la opcion de cambiar, ver, reenviar»).
+  const botones = `<div class="dos"><button class="btn sec" onclick="cambiarFoto('${id}')">${ic("foto")}Cambiar</button><button class="btn sec" onclick="compartirFoto('${id}')">${ic("wa")}Reenviar</button></div>
+    <button class="btn peligro chico" onclick="quitarFoto('${id}')">Borrar</button>`;
+  if (id[0] === "D") return hoja(`<a class="btn" href="${URL.createObjectURL(b)}" target="_blank" rel="noopener">Ver el PDF</a>${botones}`, "Documento PDF");
+  hoja(`<img src="${URL.createObjectURL(b)}" style="width:100%;border-radius:10px">${botones}`, "Foto");
+}
+// Cambia el archivo sin moverlo de su lugar (mismo documento, misma casilla).
+async function cambiarFoto(id) {
+  const f = await pedirUnaFoto(); if (!f) return;
+  const pdf = f.type === "application/pdf";
+  if (pdf !== (id[0] === "D")) {
+    const nuevo = (pdf ? "D" : "F") + uid(); await ponerFoto(nuevo, f);
+    const cambia = arr => { if (!arr) return; const i = arr.indexOf(id); if (i >= 0) arr[i] = nuevo; };
+    E.locales.forEach(l => { cambia(l.fotosEntrega); cambia(l.fotosRecepcion); cambia(l.fotosLicencia); cambia(l.plano); });
+    E.plazas.forEach(p => { cambia(p.plano); cambia(p.fotos); });
+    cambia(E.ajustes.inePropietaria);
+    E.contratos.forEach(c => Object.values(c.docs || {}).forEach(d => { cambia(d.fotos); if (d.frente === id) d.frente = nuevo; if (d.vuelta === id) d.vuelta = nuevo; }));
+    E.pagos.forEach(p => { if (p.foto === id) p.foto = nuevo; });
+    E.reparaciones.forEach(r => cambia(r.fotos));
+    await borrarFoto(id); await guardar(); cerrarHoja(); render(); return;
+  }
+  await ponerFoto(id, f); await guardar(); cerrarHoja(); render();
 }
 async function compartirFoto(id) {
   const b = await leerFoto(id);
