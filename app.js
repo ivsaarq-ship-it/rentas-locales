@@ -279,7 +279,7 @@ function alertasTodas() {
     if (at.length) A.push(["r", `Renta atrasada · ${pesos(at.reduce((s, x) => s + x.saldo, 0))}`, `${n} · ${c.inquilino.nombre} · ${at.length} ${at.length > 1 ? "meses" : "mes"}`, ir, [c.id, "atraso"]]);
     const fin = finC(c), dias = diasEntre(hoy, fin);
     if (dias < 0) VEN.push({ c, l, n, ir, fin });
-    else if (dias <= E.ajustes.avisoRenovacion) A.push(["a", `Contrato vence en ${dias} días`, `${n} · ${c.rentaRenovacion ? "renta nueva" : "renta sugerida"} ${pesos(rentaRenovar(c))}`, ir, [c.id, "renovar"]]);
+    else if (dias <= E.ajustes.avisoRenovacion) A.push([dias > 30 ? "v" : "a", `Contrato vence en ${dias} días`, `${n} · ${c.rentaRenovacion ? "renta nueva" : "renta sugerida"} ${pesos(rentaRenovar(c))}`, ir, [c.id, "renovar"]]);
     const f = expedienteFaltan(c);
     if (f.length) EXP.push(["a", "Expediente incompleto", `${n} · falta: ${f.map(d => d.nombre.replace(/ del (inquilino|fiador)/, "")).slice(0, 2).join(", ")}${f.length > 2 ? "…" : ""}`, ir, docsQuePide(c).length ? [c.id, "documentos"] : null]);
     if (ineVencida(c)) A.push(["r", "INE vencida", n, ir, [c.id, "ine"]]);
@@ -299,7 +299,7 @@ function alertasTodas() {
   for (const v of vencimientos()) {
     const gasto = v.tipo === "gasto";
     const tit = gasto ? (v.dias < 0 ? "Gasto vencido" : "Gasto vence " + ETAPA_TXT[v.etapa]) + (v.monto ? " · " + pesos(v.monto) : "") : `${v.nombre} ${v.dias < 0 ? "vencido" : "vence " + ETAPA_TXT[v.etapa]}`;
-    A.push([v.dias <= 7 ? "r" : "a", tit, [gasto ? v.nombre : "", v.lugar, `${v.dias < 0 ? "venció" : "vence"} ${fechaBonita(v.vence)}`, !gasto && v.monto ? pesos(v.monto) : ""].filter(Boolean).join(" · "), v.ir, null, "venc", { tipo: v.tipo, id: v.id }]);
+    A.push([v.dias <= 7 ? "r" : v.dias <= 15 ? "a" : "v", tit, [gasto ? v.nombre : "", v.lugar, `${v.dias < 0 ? "venció" : "vence"} ${fechaBonita(v.vence)}`, !gasto && v.monto ? pesos(v.monto) : ""].filter(Boolean).join(" · "), v.ir, null, "venc", { tipo: v.tipo, id: v.id }]);
   }
   for (const r of E.reparaciones) if (r.estado !== "Terminada") A.push(["a", "Reparación pendiente", `${r.titulo} · ${nombreLocal(local(r.localId))}`, "#/local/" + r.localId]);
   // Drive: avisar solo si hay cambios sin subir, o si pasó una semana (por si hubo cambios en otro aparato).
@@ -311,7 +311,9 @@ function alertasTodas() {
   else if (!driveConectado() && (!E.ultimoRespaldo || diasEntre(E.ultimoRespaldo, hoy) > 7)) A.push(["a", "Haz tu respaldo semanal", E.ultimoRespaldo ? "Último: " + fechaBonita(E.ultimoRespaldo) : "Aún no tienes respaldo", "#/respaldo"]);
   // Cosas que no cuadran y avisos manuales (antes en la campana): ahora van en la misma lista.
   for (const x of avisos().I) A.push([x.t || "a", x.titulo, x.det, x.ir || "#/avisos"]);
-  A.sort((a, b) => (a[0] === b[0] ? 0 : a[0] === "r" ? -1 : 1));
+  // Orden: urgente (morado), a medio tiempo (turquesa), con tiempo (verde menta) — Sergio, 29 nov 2026.
+  const PRIO = { r: 0, a: 1, v: 2 };
+  A.sort((a, b) => (PRIO[a[0]] ?? 1) - (PRIO[b[0]] ?? 1));
   // El aviso de Drive siempre arriba
   const i = A.findIndex(x => /Drive/.test(x[1]));
   if (i > 0) A.unshift(A.splice(i, 1)[0]);

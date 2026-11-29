@@ -402,3 +402,17 @@ body[data-ruta=activos] header h1{font-size:34px}
 .hoja-cab #hoja-ok{background:transparent;color:#1E9E4A;width:44px;height:44px}
 .hoja-cab #hoja-ok svg{width:32px;height:32px;stroke-width:3.4}
 .saludo-x{display:inline-grid;place-items:center;width:36px;height:36px;margin-left:6px;border:0;border-radius:50%;background:#fff;color:var(--mor);font-size:24px;line-height:1;cursor:pointer;vertical-align:middle;box-shadow:0 1px 3px rgba(0,0,0,.12)}
+/* Avisos con la paleta que mandó Sergio (29 nov 2026): menta, turquesa, lila, magenta y morado profundo */
+:root{--p-menta:#C9F2E1;--p-turq:#6FD0D6;--p-turq-osc:#1F8A94;--p-lila:#C2A9C8;--p-mag:#A13DA5;--p-mor:#4A1167}
+.al{color:var(--p-mor);box-shadow:0 2px 8px rgba(74,17,103,.10)}
+.al em{color:#5E4766}
+.al.r{background:linear-gradient(135deg,#FBEAF9 0%,#F1D3EE 100%);border:1px solid #E5B9E2}
+.al.r .ic{background:linear-gradient(135deg,var(--p-mag),var(--p-mor))}
+.al.a{background:linear-gradient(135deg,#EAFBF4 0%,#D3F1F2 100%);border:1px solid #B3E3E5}
+.al.a .ic{background:linear-gradient(135deg,var(--p-turq),var(--p-turq-osc))}
+.al > svg.i{color:var(--p-mor)} .al .ic svg.i{color:#fff}
+.al-wa{background:linear-gradient(160deg,var(--p-turq) 0%,var(--p-turq-osc) 100%);box-shadow:0 2px 8px rgba(31,138,148,.25)}
+.al-wa.al-mas{background:linear-gradient(160deg,#F7F1F8,#EADCEC);color:var(--p-mor);border:1px solid var(--p-lila)}
+.grupo-al summary{color:var(--p-mor)}
+.al.v{background:linear-gradient(135deg,#DDF7E7 0%,#B9EBCF 100%);border:1px solid #8FD9AE}
+.al.v .ic{background:linear-gradient(135deg,#4CC38A,#1F8A5B)}
