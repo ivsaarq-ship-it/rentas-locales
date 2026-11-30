@@ -802,7 +802,7 @@ function mensajeAviso(cid, tipo) {
   switch (tipo) {
     case "atraso": {
       const at = atrasos(c), total = at.reduce((s, x) => s + x.saldo, 0);
-      return `${hola}, te recuerdo que tienes pendiente la renta ${loc}: ${at.map(x => nombreMes(x.mes)).join(", ")} (${pesos(total)}). ¿Me confirmas tu pago, por favor? Gracias.`;
+      return `${hola}. Buen día. ¿Cómo estás? Te recuerdo que tienes pendiente la renta ${loc}: ${at.map(x => nombreMes(x.mes)).join(", ")} (${pesos(total)}). ¿Me confirmas tu pago, por favor? Gracias.`;
     }
     case "renovar": {
       const docs = "INE vigente tuya y de tu fiador, y comprobante de domicilio de ambos (no mayor a 3 meses)";
@@ -867,8 +867,8 @@ const porRecordar = mes => sinPagar(mes).filter(x => !((E.recordados || {})[mes]
 function mensajeRecordatorio(c, mes) {
   const x = cargo(c, mes), l = local(c.localId), hola = `Hola ${c.inquilino.nombre.split(" ")[0]}`;
   return x.estado === "Atrasado"
-    ? `${hola}, te recuerdo que la renta de ${nombreMes(mes)} del local ${l.numero} (${pesos(x.saldo)}) venció el ${fechaBonita(x.fecha)}. ¿Me confirmas tu pago, por favor? Gracias.`
-    : `${hola}, te recuerdo que tu renta de ${nombreMes(mes)} del local ${l.numero} (${pesos(x.saldo)}) vence el ${fechaBonita(x.fecha)}. Gracias.`;
+    ? `${hola}. Buen día. ¿Cómo estás? Te recuerdo que la renta de ${nombreMes(mes)} del local ${l.numero} (${pesos(x.saldo)}) venció el ${fechaBonita(x.fecha)}. ¿Me confirmas tu pago, por favor? Gracias.`
+    : `${hola}. Buen día. ¿Cómo estás? Te recuerdo que tu renta de ${nombreMes(mes)} del local ${l.numero} (${pesos(x.saldo)}) vence el ${fechaBonita(x.fecha)}. Gracias.`;
 }
 async function recordarMes(cid, mes) {
   const c = E.contratos.find(x => x.id === cid);
@@ -894,7 +894,7 @@ function vRecordatorios(arg) {
 }
 function recordatorioWA(cid, mes) {
   const c = E.contratos.find(x => x.id === cid), x = cargo(c, mes), l = local(c.localId);
-  whatsapp(c.inquilino.tel, `Hola ${c.inquilino.nombre.split(" ")[0]}, te recuerdo que la renta de ${nombreMes(mes)} del local ${l.numero} (${pesos(x.saldo)}) venció el ${fechaBonita(x.fecha)}. ¿Me confirmas tu pago, por favor? Gracias.`);
+  whatsapp(c.inquilino.tel, `Hola ${c.inquilino.nombre.split(" ")[0]}. Buen día. ¿Cómo estás? Te recuerdo que la renta de ${nombreMes(mes)} del local ${l.numero} (${pesos(x.saldo)}) venció el ${fechaBonita(x.fecha)}. ¿Me confirmas tu pago, por favor? Gracias.`);
 }
 
 /* ================= Hoja (ventana de abajo) y formularios ================= */
@@ -3320,7 +3320,7 @@ function vCierre(arg) {
     <h2>Debo rentas (${(d.deben || []).length})</h2>
     <div class="card">${(d.deben || []).length ? d.deben.map(r => `<div class="fila"><div><b>${esc(r.local)} · ${esc(r.inquilino)}</b><small>Renta de ${nombreMes(r.mesRenta)}</small></div><b class="rojo">${pesos(r.saldo)}</b></div>`).join("") + `<div class="dato"><span>Total que se debe</span><b class="rojo">${pesos(d.deben.reduce((s, r) => s + r.saldo, 0))}</b></div><p class="sub" style="font-weight:400;margin:6px 0 0">No suma a ingresos hasta que paguen.</p>` : '<div class="vacio">Nadie debe rentas</div>'}</div>
     <h2>Gastos de los locales y reparaciones</h2>
-    <div class="card">${[...d.gastosLista.map(g => ({ t: g.concepto, s: [g.plaza, fechaBonita(g.fecha)].filter(Boolean).join(" · "), m: g.monto })), ...d.reparacionesLista.map(r => ({ t: r.titulo, s: `${r.local} · ${fechaBonita(r.fecha)}`, m: r.costo }))].concat((d.historico ? d.historico.gastos : []).map((g, i) => `<div class="fila"><div><b>${esc(g.concepto)}</b><small>Del Excel${g.nota ? " · " + esc(g.nota) : ""}</small></div><div class="fila-der"><span>${pesos(g.monto)}</span>${cerrado ? "" : `<button type="button" class="btn sec chico mover" onclick="histAPersonal('${mes}',${i})">Es personal</button>`}</div></div>`)).map(x => typeof x === "string" ? x : `<div class="fila"><div><b>${esc(x.t)}</b><small>${esc(x.s)}</small></div><span>${pesos(x.m)}</span></div>`).join("") || '<div class="vacio">Sin gastos</div>'}</div>
+    <div class="card">${[...d.gastosLista.map(g => ({ t: g.concepto, s: [g.plaza, fechaBonita(g.fecha)].filter(Boolean).join(" · "), m: g.monto })), ...d.reparacionesLista.map(r => ({ t: r.titulo, s: `${r.local} · ${fechaBonita(r.fecha)}`, m: r.costo }))].map(x => ({ m: Number(x.m || 0), h: `<div class="fila"><div><b>${esc(x.t)}</b><small>${esc(x.s)}</small></div><span>${pesos(x.m)}</span></div>` })).concat((d.historico ? d.historico.gastos : []).map((g, i) => ({ m: Number(g.monto || 0), h: `<div class="fila"><div><b>${esc(g.concepto)}</b><small>Del Excel${g.nota ? " · " + esc(g.nota) : ""}</small></div><div class="fila-der"><span>${pesos(g.monto)}</span>${cerrado ? "" : `<button type="button" class="btn sec chico mover" onclick="histAPersonal('${mes}',${i})">Es personal</button>`}</div></div>` }))).sort((x, y) => y.m - x.m).map(x => x.h).join("") || '<div class="vacio">Sin gastos</div>'}</div>
     <h2>Gastos personales (${(d.personalesLista || []).length})</h2>
     <div class="card">${(d.personalesLista || []).map(g => `<div class="fila"><div><b>${esc(g.concepto)}</b>${g.nota ? `<small>${esc(g.nota)}</small>` : ""}</div><div class="fila-der"><span>${pesos(g.monto)}</span>${!cerrado && g.id && (E.historico || {})[mes] ? `<button type="button" class="btn sec chico mover" onclick="personalALocal('${g.id}')">Es del local</button>` : ""}</div></div>`).join("") || '<div class="vacio">Sin gastos personales</div>'}
       <div class="dato"><span>Total personales</span><b>${pesos(d.personales || 0)}</b></div><div class="dato"><span>Queda por entregar (como el reporte)</span><b>${pesos(reporteVivo(periodoDe(mes)).entregado)}</b></div>
