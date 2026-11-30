@@ -12,7 +12,7 @@ html{font-size:16px}
 body{margin:0;background:transparent;font-family:Figtree,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--txt);padding-bottom:calc(100px + env(safe-area-inset-bottom))}
 a{color:inherit;text-decoration:none}
 svg.i{width:22px;height:22px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-header{background:url(fondos/encabezado.svg?v=29) right bottom/auto 100% no-repeat,var(--cielo);color:var(--txt);padding:14px 12px 14px;display:flex;align-items:center;gap:4px}
+header{background:url(fondos/encabezado.svg?v=30) right bottom/auto 100% no-repeat,var(--cielo);color:var(--txt);padding:14px 12px 14px;display:flex;align-items:center;gap:4px}
 header h1{margin:0;font-family:Caprasimo,Georgia,serif;font-weight:400;font-size:26px;color:var(--mor);line-height:1.15}
 header p{margin:2px 0 0;font-size:14px;color:var(--gris3)}
 #atras{background:#fff;border:0;color:var(--mor);width:40px;height:40px;border-radius:50%;display:grid;place-items:center;cursor:pointer;flex:none;margin-right:6px}
@@ -475,3 +475,5 @@ details.quitados summary::-webkit-details-marker{display:none}
   .rep-t tr.rep-plaza td{font-size:7.5px;padding:1px 4px} .rep-link{min-height:0;text-decoration:none}
   .rep-cab{margin:0 0 4px} .rep-cols{margin-bottom:4px} h2{display:none}
 }
+#nueva-version{position:fixed;left:12px;right:96px;bottom:16px;z-index:60;border:0;border-radius:18px;padding:14px 16px;font-weight:600;font-size:15px;font-family:inherit;color:#fff;background:linear-gradient(135deg,var(--p-mag),var(--p-mor));box-shadow:0 4px 14px rgba(74,17,103,.35);cursor:pointer;text-align:left}
+html{overscroll-behavior-y:contain}

@@ -3612,5 +3612,42 @@ window.addEventListener("hashchange", () => {
   try { if (vaciarPapelera()) await guardarLocal(); } catch (e) { /* la papelera se vacía en la siguiente apertura */ }
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
   render();
-  if ("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js");
+  if ("serviceWorker" in navigator && location.protocol.startsWith("http")) activarActualizador();
+})();
+// Versión nueva: la app la busca sola y avisa abajo; un toque y se actualiza (sin cerrar y abrir).
+function activarActualizador() {
+  const sw = navigator.serviceWorker;
+  const habia = !!sw.controller;
+  caches.keys().then(ks => { window.verCargada = ks.map(k => (k.match(/rentas-v(\d+)/) || [])[1]).filter(Boolean).sort((a, b) => b - a)[0]; });
+  let avisado = false;
+  sw.addEventListener("controllerchange", () => {
+    if (!habia || avisado) return;
+    avisado = true;
+    const b = document.createElement("button");
+    b.id = "nueva-version"; b.type = "button";
+    b.textContent = "Versión nueva · Toca para actualizar";
+    b.onclick = () => location.reload();
+    document.body.appendChild(b);
+  });
+  sw.register("sw.js").then(reg => {
+    const buscar = () => { try { reg.update(); } catch (e) { /* sin internet */ } };
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) buscar(); });
+    setInterval(buscar, 30 * 60 * 1000);
+  }).catch(() => {});
+}
+
+// Jalar hacia abajo desde arriba = buscar versión nueva y recargar. Sergio, 30 nov 2026.
+(function jalarParaActualizar() {
+  let y0 = null, dy = 0, ocupado = false;
+  const libre = () => !ocupado && !document.documentElement.classList.contains("con-hoja") && window.scrollY <= 0 && !/INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName || "");
+  document.addEventListener("touchstart", e => { y0 = e.touches.length === 1 && libre() ? e.touches[0].clientY : null; dy = 0; }, { passive: true });
+  document.addEventListener("touchmove", e => { if (y0 !== null) dy = e.touches[0].clientY - y0; }, { passive: true });
+  document.addEventListener("touchend", async () => {
+    if (y0 === null) return;
+    const ok = dy > 90; y0 = null;
+    if (!ok) return;
+    ocupado = true;
+    try { const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration(); if (reg) await Promise.race([reg.update(), new Promise(r => setTimeout(r, 4000))]); } catch (e) { /* sin internet: se recarga lo guardado */ }
+    setTimeout(() => location.reload(), 400);
+  }, { passive: true });
 })();
