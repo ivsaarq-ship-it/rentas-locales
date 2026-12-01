@@ -946,8 +946,8 @@ function pantalla(titulo, sub, cuerpo, atras) {
 
 // Saludo de broma que sale una sola vez; la × lo quita para siempre (Sergio, 28 nov 2026).
 async function quitarSaludo() { E.saludoVisto = true; await guardar(); render(); }
-function vInicio() {
-  const mes = mesActual();
+function vInicio(arg) {
+  const mes = /^\d{4}-\d{2}$/.test(arg || "") ? arg : mesActual();
   const cs = activos().filter(c => mesesCobro(c).includes(mes)).map(c => cargo(c, mes));
   const esperado = cs.reduce((s, x) => s + x.total, 0), cobrado = cs.reduce((s, x) => s + Math.min(x.pagado, x.total), 0);
   const pct = esperado ? Math.round((cobrado / esperado) * 100) : 0;
@@ -960,6 +960,7 @@ function vInicio() {
   const pagoPrestamos = (E.prestamos || []).flatMap(x => x.abonos || []).filter(a => enMes(a.fecha)).reduce((t, a) => t + Number(a.monto || 0), 0);
   const banco = cm.ingresos - cm.gastos - cm.reparaciones - cm.personales - pagoPrestamos;
   pantalla("Hola, " + E.ajustes.arrendador.split(" ")[0], fechaHoy + " · " + rent + " de " + E.locales.length + " rentados", `
+    ${selectorMeses(mes)}
     <div class="kpis cinco">
       <a class="kpi" href="#/pagos/${mes}"><span>Cobrados</span><b>${pesos(cm.ingresos)}</b></a>
       <a class="kpi" href="#/gastos"><span>Gastos</span><b>${pesos(cm.gastos + cm.reparaciones)}</b></a>
@@ -976,6 +977,15 @@ function vInicio() {
   if (!E.saludoVisto) {
     $("#tit").innerHTML = `Hola, Chacha pendeja <button type="button" class="saludo-x" onclick="quitarSaludo()" aria-label="Quitar saludo">×</button>`;
   }
+}
+
+// Meses del año en Inicio: tocar uno muestra ese mes; las flechas cambian de año (Sandra, 1 dic 2026).
+function selectorMeses(mes) {
+  const [y, m] = mes.split("-").map(Number), hoy = mesActual();
+  const chips = MESES.map((n, i) => { const v = y + "-" + String(i + 1).padStart(2, "0"); return `<a class="mchip${v === mes ? " on" : ""}${v === hoy ? " hoy" : ""}" href="#/inicio/${v}">${n.slice(0, 3)}</a>`; }).join("");
+  const flecha = (d, t) => `<a class="mflecha" href="#/inicio/${y + d}-${String(m).padStart(2, "0")}" aria-label="${t}">${d < 0 ? '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>' : ic("flecha")}</a>`;
+  setTimeout(() => { const on = document.querySelector(".mchip.on"); if (on && on.scrollIntoView) on.scrollIntoView({ inline: "center", block: "nearest" }); }, 0);
+  return `<div class="meses-ano">${flecha(-1, "Año anterior")}<b>${y}${mes !== hoy ? ` · <a href="#/inicio" class="mhoy">Volver a este mes</a>` : ""}</b>${flecha(1, "Año siguiente")}</div><div class="chips-mes">${chips}</div>`;
 }
 
 // Guía para los primeros días: se oculta sola cuando todo está listo.
@@ -1157,7 +1167,7 @@ function vPagos(mes) {
     }).join("") + `<div class="dato"><span>Total de atrasos cobrados</span><b>${pesos(atrasos.reduce((s, p) => s + Number(p.monto || 0), 0))}</b></div>` : '<div class="vacio">Nadie pagó atrasos este mes</div>'}</div>` :
     `<div class="card">${cs.length ? cs.map(x => {
       const c = x.contrato, l = local(c.localId);
-      const sub = x.estado === "Pagado" ? "Pagó " + fechaBonita(x.pagos[x.pagos.length - 1].fecha) : x.pagado ? `Pagó ${pesos(x.pagado)} de ${pesos(x.total)}` : `${pesos(x.total)} · gracia hasta ${fechaBonita(x.limite)}`;
+      const sub = x.estado === "Pagado" ? "Pagó " + fechaBonita(x.pagos[x.pagos.length - 1].fecha) : x.pagado ? `Pagó ${pesos(x.pagado)} de ${pesos(x.total)}` : `${pesos(x.total)}<br>${fechaCorta(x.limite)}`;
       return `<div class="fila" onclick="detalleCargo('${c.id}','${mes}')">${giroIcono(c.giro || l.giro, l)}<div><b>${esc(c.inquilino.nombre)} · ${esc(l.numero)}</b><small>${esc(plaza(l.plazaId).nombre)} · ${sub}</small></div>${chip([x.estado, x.estado === "Pagado" ? "v" : x.estado === "Atrasado" ? "r" : "a"])}</div>`;
     }).join("") : `<div class="vacio">${filtroPagos === "cobrar" ? "Nada por cobrar" : "Aún no hay pagos"}</div>`}</div>`}
     ${porCobrar.length ? `<a class="btn wa" href="#/recordatorios/${mes}">${ic("wa")}Mandar recordatorios (${porCobrar.length})</a>` : ""}
@@ -3582,7 +3592,7 @@ function render() {
   const [ruta, arg] = location.hash.replace(/^#\/?/, "").split("?")[0].split("/");
   const q = new URLSearchParams(location.hash.split("?")[1] || "");
   const vistas = {
-    inicio: vInicio, locales: () => vLocales(false), vacios: () => vLocales(true), local: () => vLocal(arg),
+    inicio: () => vInicio(arg), locales: () => vLocales(false), vacios: () => vLocales(true), local: () => vLocal(arg),
     pagos: () => vPagos(arg), rentar: () => vRentar(arg, q.has("existente")), gastos: vGastos, reporte: () => vReporte(arg),
     banco: vBanco, respaldo: vRespaldo, drive: vDrive, calendario: () => vCalendario(arg), cierre: () => vCierre(arg), mas: vMas, ajustes: vAjustes, plazas: vActivos,
     activos: vActivos, activo: () => vActivo(arg), vencimientos: vVencimientos, calificacion: vCalificacion,
