@@ -958,7 +958,7 @@ function vInicio(arg) {
   const cm = cierreDe(mes), enMes = f => (f || "").startsWith(mes);
   // Préstamo = lo que pagaste este mes de tus deudas (no es ingreso).
   const pagoPrestamos = (E.prestamos || []).flatMap(x => x.abonos || []).filter(a => enMes(a.fecha)).reduce((t, a) => t + Number(a.monto || 0), 0);
-  const banco = cm.ingresos - cm.gastos - cm.reparaciones - cm.personales - pagoPrestamos;
+  const banco = cm.ingresos - cm.gastos - cm.reparaciones - cm.personales - pagoPrestamos; // Bancos sí resta lo personal (Sergio, 1 dic 2026: «Si»).
   pantalla("Hola, " + E.ajustes.arrendador.split(" ")[0], fechaHoy + " · " + rent + " de " + E.locales.length + " rentados", `
     ${selectorMeses(mes)}
     <div class="kpis cinco">
@@ -979,13 +979,9 @@ function vInicio(arg) {
   }
 }
 
-// Meses del año en Inicio: tocar uno muestra ese mes; las flechas cambian de año (Sandra, 1 dic 2026).
+// Mes en Inicio con flechas, igual que en Pagos (Sandra, 1 dic 2026).
 function selectorMeses(mes) {
-  const [y, m] = mes.split("-").map(Number), hoy = mesActual();
-  const chips = MESES.map((n, i) => { const v = y + "-" + String(i + 1).padStart(2, "0"); return `<a class="mchip${v === mes ? " on" : ""}${v === hoy ? " hoy" : ""}" href="#/inicio/${v}">${n.slice(0, 3)}</a>`; }).join("");
-  const flecha = (d, t) => `<a class="mflecha" href="#/inicio/${y + d}-${String(m).padStart(2, "0")}" aria-label="${t}">${d < 0 ? '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>' : ic("flecha")}</a>`;
-  setTimeout(() => { const on = document.querySelector(".mchip.on"); if (on && on.scrollIntoView) on.scrollIntoView({ inline: "center", block: "nearest" }); }, 0);
-  return `<div class="meses-ano">${flecha(-1, "Año anterior")}<b>${y}${mes !== hoy ? ` · <a href="#/inicio" class="mhoy">Volver a este mes</a>` : ""}</b>${flecha(1, "Año siguiente")}</div><div class="chips-mes">${chips}</div>`;
+  return `<div class="mesnav"><a href="#/inicio/${sumarMeses(mes, -1)}" aria-label="Mes anterior"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></a><b>${nombreMes(mes)}</b><a href="#/inicio/${sumarMeses(mes, 1)}" aria-label="Mes siguiente">${ic("flecha")}</a></div>`;
 }
 
 // Guía para los primeros días: se oculta sola cuando todo está listo.
@@ -1895,7 +1891,7 @@ function vPersonales(arg) {
     <div class="cifras"><div><span>Este mes</span><b>${pesos(total)}</b></div><div><span>En ${año}</span><b>${pesos(delAño)}</b></div></div>
     <div class="dos"><button class="btn" onclick="movimiento('personal','',{fecha:'${fechaNueva}'})">${ic("mas")}Agregar gasto personal</button><a class="btn sec" href="#/categorias/personal">${ic("ajustes")}Categorías</a></div>
     <div class="card">${gs.length ? gs.map(g => `<div class="fila" onclick="movimiento('personal','',{id:'${g.id}'})"><span class="giro-ic" aria-hidden="true">${dib(iconoCat(g.concepto, cats))}</span><div>${esc(g.concepto)}${g.nota ? `<small>${esc(g.nota)}</small>` : ""}</div><span>${pesos(g.monto)}</span></div>`).join("") : '<div class="vacio">Sin gastos personales este mes</div>'}</div>
-    <p class="sub" style="font-weight:400">No se mezclan con los gastos de los locales ni entran al reporte. En el cierre de mes se restan de lo que queda por entregar.</p>`, "#/mas");
+    <p class="sub" style="font-weight:400">No se mezclan con los gastos de los locales ni entran al cierre de mes ni a ningún reporte. Son para tu control personal.</p>`, "#/mas");
 }
 // Borra un gasto o un gasto personal desde su captura.
 async function borrarRapido(t, id) {
@@ -3331,10 +3327,7 @@ function vCierre(arg) {
     <div class="card">${(d.deben || []).length ? d.deben.map(r => `<div class="fila"><div><b>${esc(r.local)} · ${esc(r.inquilino)}</b><small>Renta de ${nombreMes(r.mesRenta)}</small></div><b class="rojo">${pesos(r.saldo)}</b></div>`).join("") + `<div class="dato"><span>Total que se debe</span><b class="rojo">${pesos(d.deben.reduce((s, r) => s + r.saldo, 0))}</b></div><p class="sub" style="font-weight:400;margin:6px 0 0">No suma a ingresos hasta que paguen.</p>` : '<div class="vacio">Nadie debe rentas</div>'}</div>
     <h2>Gastos de los locales y reparaciones</h2>
     <div class="card">${[...d.gastosLista.map(g => ({ t: g.concepto, s: [g.plaza, fechaBonita(g.fecha)].filter(Boolean).join(" · "), m: g.monto })), ...d.reparacionesLista.map(r => ({ t: r.titulo, s: `${r.local} · ${fechaBonita(r.fecha)}`, m: r.costo }))].map(x => ({ m: Number(x.m || 0), h: `<div class="fila"><div><b>${esc(x.t)}</b><small>${esc(x.s)}</small></div><span>${pesos(x.m)}</span></div>` })).concat((d.historico ? d.historico.gastos : []).map((g, i) => ({ m: Number(g.monto || 0), h: `<div class="fila"><div><b>${esc(g.concepto)}</b><small>Del Excel${g.nota ? " · " + esc(g.nota) : ""}</small></div><div class="fila-der"><span>${pesos(g.monto)}</span>${cerrado ? "" : `<button type="button" class="btn sec chico mover" onclick="histAPersonal('${mes}',${i})">Es personal</button>`}</div></div>` }))).sort((x, y) => y.m - x.m).map(x => x.h).join("") || '<div class="vacio">Sin gastos</div>'}</div>
-    <h2>Gastos personales (${(d.personalesLista || []).length})</h2>
-    <div class="card">${(d.personalesLista || []).map(g => `<div class="fila"><div><b>${esc(g.concepto)}</b>${g.nota ? `<small>${esc(g.nota)}</small>` : ""}</div><div class="fila-der"><span>${pesos(g.monto)}</span>${!cerrado && g.id && (E.historico || {})[mes] ? `<button type="button" class="btn sec chico mover" onclick="personalALocal('${g.id}')">Es del local</button>` : ""}</div></div>`).join("") || '<div class="vacio">Sin gastos personales</div>'}
-      <div class="dato"><span>Total personales</span><b>${pesos(d.personales || 0)}</b></div><div class="dato"><span>Queda por entregar (como el reporte)</span><b>${pesos(reporteVivo(periodoDe(mes)).entregado)}</b></div>
-      <a class="btn sec chico" href="#/personales/${mes}">Ver o agregar gastos personales</a></div>
+    <div class="card"><div class="dato"><span>Queda por entregar (como el reporte)</span><b>${pesos(reporteVivo(periodoDe(mes)).entregado)}</b></div></div>
     ${cerrado ? `<button class="btn sec" onclick="reabrirMes('${mes}')">${ic("ajustes")}Reabrir el mes</button>` : `<button class="btn" onclick="cerrarMes('${mes}')">${ic("pdf")}Cerrar el mes</button>`}
     <a class="btn sec" href="#/reporte/${mes}">${ic("gasto")}Ver como la hoja de Sandra</a>
     <button class="btn sec" onclick="exportarCierrePDF('${mes}')">${ic("pdf")}PDF del cierre</button>
