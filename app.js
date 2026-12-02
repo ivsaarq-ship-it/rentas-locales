@@ -79,6 +79,7 @@ function migrar(e) {
   // Quita «Al firmar» del mensaje de requisitos, también en celulares que ya lo tenían guardado.
   if (a.textoRequisitos && a.textoRequisitos.includes(TEXTO_REQUISITOS_ANTERIOR_FIRMAR)) a.textoRequisitos = a.textoRequisitos.replace(TEXTO_REQUISITOS_ANTERIOR_FIRMAR, "");
   if (!e.gastosPersonales) e.gastosPersonales = [];
+  if (!e.notasCierre) e.notasCierre = [];
   if (!e.prestamos) e.prestamos = [];
   if (!e.categorias) e.categorias = {};
   if (!e.recordados) e.recordados = {};
@@ -1172,6 +1173,16 @@ function vPagos(mes) {
     <a class="btn sec" href="#/banco">${ic("banco")}Revisar con estado de cuenta</a>
   `);
 }
+// Nota directa por local y mes: no cambia el saldo, sale en la columna de notas del cierre (Sandra, 2 dic 2026).
+const notaDe = (localId, mes) => ((E.notasCierre || []).find(n => n.localId === localId && n.mes === mes) || {}).texto || "";
+function notaCierre(cid, mes) {
+  const c = E.contratos.find(x => x.id === cid);
+  formulario("Nota para el cierre de mes", [["mes", "Mes en el que sale", "month"], ["texto", "Nota", "textarea", 4]], { mes, texto: notaDe(c.localId, mes) }, d => {
+    const m = /^\d{4}-\d{2}$/.test(d.mes) ? d.mes : mes, t = String(d.texto || "").trim();
+    E.notasCierre = (E.notasCierre || []).filter(n => !(n.localId === c.localId && n.mes === m));
+    if (t) E.notasCierre.push({ id: "N" + uid(), localId: c.localId, mes: m, texto: t });
+  });
+}
 function detalleCargo(cid, mes) {
   const c = E.contratos.find(x => x.id === cid), x = cargo(c, mes), l = local(c.localId);
   hoja(`<div class="dato"><span>Local</span>${esc(nombreLocal(l))}</div>
@@ -1187,7 +1198,8 @@ function detalleCargo(cid, mes) {
       <button class="btn sec chico" onclick="editarPago('${p.id}')">✏️ Editar pago</button></div>`).join("")}
     ${x.saldo > 0 ? `<div class="dos"><button class="btn" onclick="registrarPago('${cid}','${mes}')">Registrar pago</button><button class="btn sec" onclick="abonar('${cid}','${mes}')">${ic("mas")}Abono</button></div>` : ""}
     ${x.saldo > 0 ? `<button class="btn sec" onclick="totalPagado('${cid}','${mes}')">✅ Total pagado (${pesos(x.saldo)})</button>` : ""}
-    ${x.saldo > 0 ? `<button class="btn wa" onclick="recordarMes('${cid}','${mes}')">${ic("wa")}Recordarle por WhatsApp</button>` : ""}`, c.inquilino.nombre + " · " + nombreMes(mes));
+    ${x.saldo > 0 ? `<button class="btn wa" onclick="recordarMes('${cid}','${mes}')">${ic("wa")}Recordarle por WhatsApp</button>` : ""}
+    <button class="btn sec" onclick="notaCierre('${cid}','${mes}')">📝 Nota${notaDe(c.localId, mes) ? ": " + esc(notaDe(c.localId, mes)) : ""}</button>`, c.inquilino.nombre + " · " + nombreMes(mes));
 }
 // Lee el monto de la foto de un ticket o comprobante: el que va junto a TOTAL/IMPORTE/MONTO, o el más grande.
 function montoDeTicket(texto) {
@@ -2240,7 +2252,7 @@ function reporteDe(per) {
     const cs = E.contratos.filter(c => c.localId === l.id);
     const pagos = E.pagos.filter(x => en(x.fecha) && cs.some(c => c.id === x.contratoId));
     pagos.forEach(x => usados.add(x));
-    if (hist && !pagos.length) continue;
+    if (hist && !pagos.length && !notaDe(l.id, mesFin)) continue;
     const c = contratoActivo(l.id) || cs.filter(c => cubreMes(c, mesFin)).pop();
     const monto = pagos.reduce((s, x) => s + Number(x.monto || 0), 0);
     const debe = c ? mesesCobro(c, mesFin).map(m => cargo(c, m)).filter(x => x.saldo > 0 && x.limite < hoy).reduce((s, x) => s + x.saldo, 0) : 0;
@@ -2254,7 +2266,7 @@ function reporteDe(per) {
     const desglose = claves.length > 1 || (claves.length === 1 && (per.tipo === "semana" || claves[0] !== per.clave || quedo(claves[0]) > 0)) ? claves.map(m => pesos(porMes[m]) + (m ? " de " + MESES[Number(m.slice(5)) - 1] + (m.slice(0, 4) !== mesFin.slice(0, 4) ? " " + m.slice(0, 4) : "") + (c && cubreMes(c, m) ? (quedo(m) > 0 ? " (abono)" : " (completo)") : "") : "")).join(" · ") : "";
     const notas = [...new Set(pagos.map(x => String(x.nota || "").trim()).filter(Boolean))].join(" · ");
     // Lo que deben va abajo en «Debo rentas», no en la nota (Sergio, 29 nov 2026: «que me diga cuánto pagó»).
-    const nota = [desglose, notas, !c && l.estado === "rentado" ? "sin datos" : ""].filter(Boolean).join(" · ");
+    const nota = [desglose, notas, notaDe(l.id, mesFin), !c && l.estado === "rentado" ? "sin datos" : ""].filter(Boolean).join(" · ");
     ingresos.push({ plaza: p.nombre, nombre: vacio ? { venta: "En venta", entrega: "Por entregar" }[l.estado] || "Vacío" : nombreReporte(l, c), local: l.numero, monto, nota, tono: vacio ? "vacio" : debe ? "debe" : "" });
   }
   for (const x of E.pagos) if (en(x.fecha) && !usados.has(x)) ingresos.push({ plaza: "", nombre: "Otro ingreso", local: "", monto: Number(x.monto || 0), nota: x.nota || "", tono: "" });
