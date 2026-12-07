@@ -313,7 +313,7 @@ function alertasTodas() {
   if (driveConectado() && !driveActivo()) {
     const ultima = ls.get("ultimaSyncHora") || "";
     if ((E.guardadoEn || "") > (ls.get("ultimaSync") || "")) A.unshift(["a", "Cambios sin subir a Drive", "Toca para subirlos. Mientras, siguen guardados en tu celular", "#/drive"]);
-    else if (!ultima || diasEntre(ultima.slice(0, 10), hoy) > 7) A.unshift(["a", "Revisa tu Google Drive", "Hace más de una semana que no se conecta", "#/drive"]);
+    else if (!ultima || diasEntre(ultima.slice(0, 10), hoy) >= 3) A.unshift(["a", "Respaldo en Drive", "Toca para hacer tu respaldo (2 veces por semana)", "#/drive"]);
   }
   else if (!driveConectado() && (!E.ultimoRespaldo || diasEntre(E.ultimoRespaldo, hoy) > 7)) A.push(["a", "Haz tu respaldo semanal", E.ultimoRespaldo ? "Último: " + fechaBonita(E.ultimoRespaldo) : "Aún no tienes respaldo", "#/respaldo"]);
   // Cosas que no cuadran y avisos manuales (antes en la campana): ahora van en la misma lista.
@@ -2485,7 +2485,10 @@ function reportePDF(R, nombreArchivo) {
   // La letra no cambia nunca (Sergio, 29 nov 2026): si no cabe, sigue en la hoja 2, 3, 4…
   k = 0.95; RH = 15 * k;
   // Encabezado: mes, año y entrega
-  const y0 = M;
+  // Cabecera con el jardín, la niña y la mariposa (Sandra, 4 dic 2026: «que salga también el jardín … para que cuando se imprima se vea»).
+  const CAB_W = PW - 2 * M, CAB_H = CAB_W * 170 / 2308;
+  if (window.CABECERA_PNG) doc.addImage(window.CABECERA_PNG, "PNG", M, M, CAB_W, CAB_H);
+  const y0 = M + (window.CABECERA_PNG ? CAB_H + 8 : 0);
   renglon(M, y0, CW * 0.72, { celdas: [R.per.cabeza], anchos: [1], fondo: C.mes, negrita: true, centro: true, grande: true, blanco: true });
   renglon(M + CW * 0.72, y0, CW * 0.28, { celdas: [R.per.año], anchos: [1], fondo: C.mes, negrita: true, centro: true, grande: true, blanco: true });
   renglon(M + CW + G, y0, CW, { celdas: [R.fechaEntrega ? "Entregado " + aFecha(R.fechaEntrega).getDate() + "/" + (aFecha(R.fechaEntrega).getMonth() + 1) : "Sin entregar"], anchos: [1], negrita: true, centro: true, grande: true });
@@ -3628,6 +3631,8 @@ window.addEventListener("hashchange", () => {
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
   render();
   if ("serviceWorker" in navigator && location.protocol.startsWith("http")) activarActualizador();
+  // Imagen de la cabecera de los reportes en PDF (se guarda en memoria para poder imprimir sin esperar).
+  fetch("fondos/cabecera-cierre.png").then(r => r.blob()).then(b => new Promise(ok => { const f = new FileReader(); f.onload = () => ok(f.result); f.readAsDataURL(b); })).then(d => { window.CABECERA_PNG = d; }).catch(() => {});
 })();
 // Versión nueva: la app la busca sola y avisa abajo; un toque y se actualiza (sin cerrar y abrir).
 function activarActualizador() {
