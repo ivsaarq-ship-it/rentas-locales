@@ -819,7 +819,7 @@ function mensajeAviso(cid, tipo) {
     case "luz":
       return `${hola}, ¿me mandas foto del último recibo de luz pagado ${loc}, por favor? Gracias.`;
     case "documentos":
-      return `${hola}, para completar tu expediente ${loc} me falta:\n${docsQuePide(c).map(d => "• " + d.nombre).join("\n")}\n¿Me lo mandas por aquí, por favor? Gracias.`;
+      return `${hola}, para completar tu expediente ${loc} me falta:\n${docsQuePide(c).filter(d => !["pagRenta", "contrato"].includes(d.id)).map(d => "• " + d.nombre).join("\n")}\n¿Me lo mandas por aquí, por favor? Gracias.`;
     case "ine":
       return `${hola}, en tu expediente ${loc} aparece una INE vencida (tuya o de tu fiador). ¿Me mandas foto de la INE vigente, por favor? Gracias.`;
     default:
@@ -2267,7 +2267,7 @@ function reporteDe(per) {
     const notas = [...new Set(pagos.map(x => String(x.nota || "").trim()).filter(Boolean))].join(" · ");
     // Lo que deben va abajo en «Debo rentas», no en la nota (Sergio, 29 nov 2026: «que me diga cuánto pagó»).
     const nota = [desglose, notas, notaDe(l.id, mesFin), !c && l.estado === "rentado" ? "sin datos" : ""].filter(Boolean).join(" · ");
-    ingresos.push({ plaza: p.nombre, nombre: vacio ? { venta: "En venta", entrega: "Por entregar" }[l.estado] || "Vacío" : nombreReporte(l, c), local: l.numero, monto, nota, tono: vacio ? "vacio" : debe ? "debe" : "" });
+    ingresos.push({ plaza: p.nombre, nombre: vacio ? { venta: "En venta", entrega: "Por entregar" }[l.estado] || "Vacío" : nombreReporte(l, c), local: l.numero, monto, nota, tono: vacio ? "vacio" : debe || (c && !monto) ? "debe" : "" });
   }
   for (const x of E.pagos) if (en(x.fecha) && !usados.has(x)) ingresos.push({ plaza: "", nombre: "Otro ingreso", local: "", monto: Number(x.monto || 0), nota: x.nota || "", tono: "" });
   // Gastos: todo el dinero que salió menos lo personal (gastos pagados, reparaciones que pagó Sandra y pagos de préstamos).
@@ -2280,7 +2280,7 @@ function reporteDe(per) {
   // Deuda Sandy sale sola de Préstamos (lo que le prestaron en ese periodo). Sergio, 29 nov 2026: «que la haga toda su chamba».
   // Lo anotado a mano se queda, salvo si repite un préstamo (mismo monto y el nombre de quien prestó): así no se cuenta doble.
   const norm = t => " " + sinAcento(String(t || "").toLowerCase()).replace(/[^a-z0-9]+/g, " ").trim() + " ";
-  const dePrestamos = (E.prestamos || []).filter(x => en(x.fecha)).map(x => ({ prestamoId: x.id, concepto: "Préstamo " + x.persona + (x.nota ? " (" + x.nota + ")" : ""), persona: x.persona, monto: Number(x.monto || 0), fecha: x.fecha }));
+  const dePrestamos = (E.prestamos || []).filter(x => en(x.fecha)).map(x => ({ prestamoId: x.id, concepto: "Préstamo " + x.persona + (x.nota ? " (" + x.nota + ")" : ""), persona: x.persona, monto: saldoPrestamo(x), fecha: x.fecha }));
   const aMano = (E.deudaSandy || []).filter(x => en(x.fecha) && !dePrestamos.some(p => Number(x.monto || 0) === p.monto && norm(p.persona).trim() && norm(x.concepto).includes(norm(p.persona))))
     .map(x => ({ id: x.id, concepto: x.concepto, monto: Number(x.monto || 0), fecha: x.fecha, pagada: !!x.pagadaEl }));
   const deuda = [...dePrestamos.map(({ persona, ...d }) => d), ...aMano].sort((a, b) => a.fecha.localeCompare(b.fecha));
