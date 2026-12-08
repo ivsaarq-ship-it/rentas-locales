@@ -959,7 +959,7 @@ function vInicio(arg) {
   const cm = cierreDe(mes), enMes = f => (f || "").startsWith(mes);
   // Préstamo = lo que pagaste este mes de tus deudas (no es ingreso).
   const pagoPrestamos = (E.prestamos || []).flatMap(x => x.abonos || []).filter(a => enMes(a.fecha)).reduce((t, a) => t + Number(a.monto || 0), 0);
-  const banco = cm.ingresos - cm.gastos - cm.reparaciones - cm.personales - pagoPrestamos; // Bancos sí resta lo personal (Sergio, 1 dic 2026: «Si»).
+  const banco = cm.ingresos - cm.gastos - cm.reparaciones - cm.personales; // personales ya incluye los abonos // Bancos sí resta lo personal (Sergio, 1 dic 2026: «Si»).
   pantalla("Hola, " + E.ajustes.arrendador.split(" ")[0], fechaHoy + " · " + rent + " de " + E.locales.length + " rentados", `
     ${selectorMeses(mes)}
     <div class="kpis cinco">
@@ -2280,15 +2280,17 @@ function reporteDe(per) {
   // Deuda Sandy sale sola de Préstamos (lo que le prestaron en ese periodo). Sergio, 29 nov 2026: «que la haga toda su chamba».
   // Lo anotado a mano se queda, salvo si repite un préstamo (mismo monto y el nombre de quien prestó): así no se cuenta doble.
   const norm = t => " " + sinAcento(String(t || "").toLowerCase()).replace(/[^a-z0-9]+/g, " ").trim() + " ";
-  const dePrestamos = (E.prestamos || []).filter(x => en(x.fecha)).map(x => ({ prestamoId: x.id, concepto: "Préstamo " + x.persona + (x.nota ? " (" + x.nota + ")" : ""), persona: x.persona, monto: saldoPrestamo(x), fecha: x.fecha }));
-  const aMano = (E.deudaSandy || []).filter(x => en(x.fecha) && !dePrestamos.some(p => Number(x.monto || 0) === p.monto && norm(p.persona).trim() && norm(x.concepto).includes(norm(p.persona))))
+  // Préstamos: el saldo pendiente sale cada mes hasta liquidarse (Sandra, 8 dic 2026). Los de meses anteriores no suman al total de este mes.
+  const saldoAl = x => Math.max(0, Number(x.monto || 0) - (x.abonos || []).filter(a => (a.fecha || "") <= per.hasta).reduce((t, a) => t + Number(a.monto || 0), 0));
+  const dePrestamos = (E.prestamos || []).filter(x => en(x.fecha) || (x.fecha < per.desde && saldoAl(x) > 0)).map(x => ({ prestamoId: x.id, concepto: "Préstamo " + x.persona + (x.nota ? " (" + x.nota + ")" : ""), persona: x.persona, monto: saldoAl(x), montoOrig: Number(x.monto || 0), fecha: x.fecha, arrastre: !en(x.fecha) }));
+  const aMano = (E.deudaSandy || []).filter(x => en(x.fecha) && !dePrestamos.some(p => Number(x.monto || 0) === p.montoOrig && norm(p.persona).trim() && norm(x.concepto).includes(norm(p.persona))))
     .map(x => ({ id: x.id, concepto: x.concepto, monto: Number(x.monto || 0), fecha: x.fecha, pagada: !!x.pagadaEl }));
-  const deuda = [...dePrestamos.map(({ persona, ...d }) => d), ...aMano].sort((a, b) => a.fecha.localeCompare(b.fecha));
+  const deuda = [...dePrestamos.map(({ persona, montoOrig, ...d }) => d), ...aMano].sort((a, b) => a.fecha.localeCompare(b.fecha));
   const suma = a => a.reduce((s, x) => s + Number(x.monto || 0), 0);
   // «Debo rentas» (como la hoja de Sandra): lo que quedó sin pagar de la renta de ese mes, por recuperar. Es aparte: no suma ni resta al saldo.
   const debo = per.tipo === "mes" ? activos().filter(c => cubreMes(c, per.clave)).map(c => ({ c, x: cargo(c, per.clave), l: local(c.localId) })).filter(o => o.x.saldo > 0)
     .map(o => ({ cid: o.c.id, nombre: nombreReporte(o.l, o.c), local: o.l ? o.l.numero : "", monto: o.x.saldo })) : [];
-  const tI = suma(ingresos), tG = suma(gastos), tD = suma(deuda);
+  const tI = suma(ingresos), tG = suma(gastos), tD = suma(deuda.filter(x => !x.arrastre));
   return { per, ingresos, gastos, deuda, debo, tDebo: suma(debo), tI, tG, tD, saldo: tI - tG + tD, delExcel: !!hist, entregadoExcel: hist ? Number(hist.entregado || 0) : 0,
     efectivoPagos: E.pagos.filter(x => en(x.fecha) && /efectivo/i.test(x.forma || "")).reduce((s, x) => s + Number(x.monto || 0), 0) };
 }
@@ -3267,7 +3269,9 @@ function cierreDe(mes) {
   const reparaciones = repMes.reduce((s, r) => s + Number(r.costo || 0), 0);
   // «Debo rentas» (como la hoja de Sandra): lo que quedó sin pagar de la renta de este mes. No suma a ingresos hasta que paguen.
   const deben = activos().flatMap(c => mesesCobro(c).filter(m => m <= mes).map(m => ({ c, m, x: cargo(c, m) }))).filter(o => o.x.saldo > 0 && o.m === mes).map(o => ({ local: nombreLocal(local(o.c.localId)), inquilino: o.c.inquilino.nombre, mesRenta: o.m, saldo: o.x.saldo }));
-  const personalesLista = (E.gastosPersonales || []).filter(g => g.mes === mes).map(g => ({ id: g.id, concepto: g.concepto, monto: Number(g.monto || 0), nota: g.nota || "" }));
+  // Los abonos a préstamos también cuentan como personal (Sandra, 8 dic 2026: «se registran en préstamo y se agregan a personal»).
+  const abonosMes = (E.prestamos || []).flatMap(x => (x.abonos || []).filter(a => (a.fecha || "").startsWith(mes)).map(a => ({ id: "A" + x.id + a.fecha, concepto: "Abono a " + x.persona, monto: Number(a.monto || 0), nota: a.nota || "" })));
+  const personalesLista = [...(E.gastosPersonales || []).filter(g => g.mes === mes).map(g => ({ id: g.id, concepto: g.concepto, monto: Number(g.monto || 0), nota: g.nota || "" })), ...abonosMes];
   const personales = personalesLista.reduce((s, g) => s + g.monto, 0);
   return {
     mes, esperado, cobradoRentas, falta: esperado - cobradoRentas, ingresos, gastos, reparaciones, utilidad: ingresos - gastos - reparaciones,
