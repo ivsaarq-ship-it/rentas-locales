@@ -288,7 +288,7 @@ function alertasTodas() {
     if (dias < 0) VEN.push({ c, l, n, ir, fin });
     else if (dias <= E.ajustes.avisoRenovacion) A.push([dias > 30 ? "v" : "a", `Contrato vence en ${dias} días`, `${n} · ${c.rentaRenovacion ? "renta nueva" : "renta sugerida"} ${pesos(rentaRenovar(c))}`, ir, [c.id, "renovar"]]);
     const f = expedienteFaltan(c);
-    if (f.length) EXP.push(["a", "Expediente incompleto", `${n} · falta: ${f.map(d => d.nombre.replace(/ del (inquilino|fiador)/, "")).slice(0, 2).join(", ")}${f.length > 2 ? "…" : ""}`, ir, docsQuePide(c).length ? [c.id, "documentos"] : null]);
+    if (f.length) EXP.push(["a", "Expediente incompleto", `${n} · falta: ${f.map(d => d.nombre.replace(/ del (inquilino|fiador|obligado solidario)/, "")).slice(0, 2).join(", ")}${f.length > 2 ? "…" : ""}`, ir, docsQuePide(c).length ? [c.id, "documentos"] : null]);
     if (ineVencida(c)) A.push(["r", "INE vencida", n, ir, [c.id, "ine"]]);
   }
   // Un inquilino con varios locales vencidos sale en un solo aviso (p. ej. 124-B y 125-B).
@@ -806,11 +806,8 @@ function mensajeAviso(cid, tipo) {
       return `${hola}. Buen día. ¿Cómo estás? Te recuerdo que tienes pendiente la renta ${loc}: ${at.map(x => nombreMes(x.mes)).join(", ")} (${pesos(total)}). ¿Me confirmas tu pago, por favor? Gracias.`;
     }
     case "renovar": {
-      const docs = "INE vigente tuya y de tu fiador, y comprobante de domicilio de ambos (no mayor a 3 meses)";
-      const propuesta = `La renta propuesta para el nuevo periodo es ${pesos(rentaRenovar(c))} al mes.`;
-      return diasEntre(hoyISO(), fin) < 0
-        ? `${hola}, tu contrato ${loc} venció el ${fechaBonita(fin)}. Para renovarlo necesito: ${docs}. ${propuesta} ¿Cuándo nos vemos para firmar? Gracias.`
-        : `${hola}, tu contrato ${loc} vence el ${fechaBonita(fin)}. Para renovarlo necesito: ${docs}. ${propuesta} ¿Platicamos? Gracias.`;
+      const l = local(c.localId), fechaLarga = f => { const d = aFecha(f); return d.getDate() + " de " + MESES[d.getMonth()] + " de " + d.getFullYear(); };
+      return `¡${hola.replace("Hola, ", "Hola, ")}! ¿Cómo has estado?\nOye, ya se acerca el ${fechaLarga(fin)}, que es cuando vence el contrato de tu local ${l.numero} (${plaza(l.plazaId).nombre}). Para ir adelantando la renovación y que todo quede listo a tiempo, te pediría por favor:\n• Tu INE vigente y la de tu fiador.\n• Comprobante de domicilio de los dos (de máximo 3 meses de antigüedad).\nLa propuesta de renta para este nuevo año es de ${pesos(rentaRenovar(c))} al mes.\n¡Quedo al pendiente, un saludo y gracias!`;
     }
     case "licencia":
       return l.licencia === "Sí" && l.licenciaVence
@@ -821,7 +818,7 @@ function mensajeAviso(cid, tipo) {
     case "documentos":
       return `${hola}, para completar tu expediente ${loc} me falta:\n${docsQuePide(c).filter(d => !["pagRenta", "contrato"].includes(d.id)).map(d => "• " + d.nombre).join("\n")}\n¿Me lo mandas por aquí, por favor? Gracias.`;
     case "ine":
-      return `${hola}, en tu expediente ${loc} aparece una INE vencida (tuya o de tu fiador). ¿Me mandas foto de la INE vigente, por favor? Gracias.`;
+      return `${hola}, en tu expediente ${loc} aparece una INE vencida (tuya o de tu obligado solidario). ¿Me mandas foto de la INE vigente, por favor? Gracias.`;
     default:
       return `${hola}, `;
   }
@@ -959,7 +956,8 @@ function vInicio(arg) {
   const cm = cierreDe(mes), enMes = f => (f || "").startsWith(mes);
   // Préstamo = lo que pagaste este mes de tus deudas (no es ingreso).
   const pagoPrestamos = (E.prestamos || []).flatMap(x => x.abonos || []).filter(a => enMes(a.fecha)).reduce((t, a) => t + Number(a.monto || 0), 0);
-  const banco = cm.ingresos - cm.gastos - cm.reparaciones - cm.personales; // personales ya incluye los abonos // Bancos sí resta lo personal (Sergio, 1 dic 2026: «Si»).
+  // Bancos: los abonos bajan el banco; lo personal (gastos personales) es solo informativo (Sandra, 8 dic 2026).
+  const banco = (cm.ingresos - pagoPrestamos) - cm.gastos - cm.reparaciones - pagoPrestamos;
   pantalla("Hola, " + E.ajustes.arrendador.split(" ")[0], fechaHoy + " · " + rent + " de " + E.locales.length + " rentados", `
     ${selectorMeses(mes)}
     <div class="kpis cinco">
@@ -969,6 +967,7 @@ function vInicio(arg) {
       <a class="kpi" href="#/prestamos"><span>Préstamo</span><b>${pesos(pagoPrestamos)}</b></a>
       <a class="kpi banco" href="#/cierre/${mes}"><span>Bancos</span><b class="${banco < 0 ? "rojo" : ""}">${pesos(banco)}</b></a>
     </div>
+    <a class="card" href="#/cierre/${mes}" style="display:block;margin:8px 0;padding:12px 16px;background:linear-gradient(135deg,var(--p-menta),var(--p-turq));color:var(--p-mor);text-decoration:none"><small style="font-weight:600">Total entregado (reporte de cierre)</small><b style="display:block;font-size:22px">${pesos(reporteVivo(periodoDe(mes)).entregado)}</b></a>
     <div class="cuatro"><a class="btn" href="#/pagos/${mes}">${ic("pago")}Pago</a><button class="btn sec" onclick="movimiento('gasto')">${ic("gasto")}Gasto</button>
       <button class="btn sec" onclick="movimiento('personal')">${ic("gasto")}Personal</button><button class="btn sec" onclick="movimiento('prestamo')">${ic("mas")}Préstamo</button></div>
     ${guiaArranque()}
@@ -1351,7 +1350,7 @@ function vRentar(id, existente) {
     <button class="btn wa" onclick="whatsappRequisitos()">${ic("wa")}Mandar requisitos por WhatsApp</button>`}
     <div class="paso"><div class="n">${existente ? 1 : 2}</div><div><b>Sube las fotos de sus documentos</b><p>Toma foto o elige de tu galería. Puedes hacerlo después.</p></div></div>
     <div class="card">${fotoBtn("ineInq", "INE del inquilino")}${fotoBtn("compInq", "Comprobante de domicilio del inquilino")}
-    ${fotoBtn("ineFia", "INE del fiador")}${fotoBtn("compFia", "Comprobante de domicilio del fiador")}
+    ${fotoBtn("ineFia", "INE del obligado solidario")}${fotoBtn("compFia", "Comprobante de domicilio del obligado solidario")}
     <button class="btn sec" onclick="leerINEs()">${ic("buscar")}Leer datos de las INE</button><p class="sub" id="ocr"></p></div>
     <div class="paso"><div class="n">${existente ? 2 : 3}</div><div><b>Revisa los datos</b><p>Corrige lo que haga falta.</p></div></div>
     <form id="fr" class="card">
@@ -1364,7 +1363,7 @@ function vRentar(id, existente) {
       <label>RFC (si pide factura)<input name="i_rfc" value="${esc(b.inquilino.rfc)}"></label>
       <label>Tipo<select name="i_tipo">${["Persona física", "Empresa (persona moral)"].map(o => `<option ${o === b.inquilino.tipo ? "selected" : ""}>${o}</option>`).join("")}</select></label>
       <label>Giro del negocio<input name="giro" value="${esc(b.giro)}"></label>
-      <div class="sub">Fiador solidario</div>
+      <div class="sub">Obligado solidario</div>
       <label>Nombre completo<input name="f_nombre" value="${esc(b.fiador.nombre)}"></label>
       <label>Teléfono<input name="f_tel" type="tel" inputmode="tel" value="${esc(b.fiador.tel)}"></label>
       <label>Domicilio<input name="f_domicilio" value="${esc(b.fiador.domicilio)}"></label>
@@ -1727,7 +1726,7 @@ function editarContrato(cid) {
   formulario("Editar datos", [
     ["i_nombre", "Inquilino"], ["i_tel", "Teléfono", "tel"], ["i_correo", "Correo", "email"], ["i_domicilio", "Domicilio"], ["i_curp", "CURP"], ["i_rfc", "RFC"],
     ["i_tipo", "Tipo", "select", ["Persona física", "Empresa (persona moral)"]], ["giro", "Giro"],
-    ["f_nombre", "Fiador"], ["f_tel", "Tel. fiador", "tel"], ["f_domicilio", "Domicilio fiador"], ["f_curp", "CURP fiador"],
+    ["f_nombre", "Obligado solidario"], ["f_tel", "Tel. obligado solidario", "tel"], ["f_domicilio", "Domicilio obligado solidario"], ["f_curp", "CURP obligado solidario"],
     ["renta", "Renta mensual", "number"], ["deposito", "Depósito", "number"], ["diaPago", "Día de pago", "number"],
     ["inicio", "Inicio del contrato", "date"], ["meses", "Duración (meses)", "number"], ["fin", "Fin (como dice el contrato)", "date"], ["cobrarDesde", "Cobrar desde", "month"],
     ["propietaria", "Propietaria (arrendadora en el contrato)"], ["iva", "¿La renta es más IVA?", "select", ["No", "Sí"]],
@@ -2275,12 +2274,13 @@ function reporteDe(per) {
   if (hist) for (const g of hist.gastos || []) gastos.push({ concepto: g.concepto, monto: Number(g.monto || 0), nota: g.nota || "", fecha: "" });
   for (const g of E.gastos) if (g.pagado && en(g.fecha)) gastos.push({ concepto: g.concepto, monto: Number(g.monto || 0), nota: plaza(g.plazaId).nombre, fecha: g.fecha });
   for (const r of E.reparaciones) if (r.quienPaga !== "Inquilino" && en(r.fecha)) { const l = local(r.localId); gastos.push({ concepto: r.titulo, monto: Number(r.costo || 0), nota: l ? nombreLocal(l) : "", fecha: r.fecha }); }
-  for (const x of E.prestamos || []) for (const a of x.abonos || []) if (en(a.fecha)) gastos.push({ concepto: "Pago a " + x.persona, monto: Number(a.monto || 0), nota: a.nota || "Préstamo", fecha: a.fecha });
+  // Abonos a deudas del mes: suman a ingresos (Sandra, 8 dic 2026: «suma a ingresos solo los abonos a las deudas realizados durante el mes»).
+  for (const x of E.prestamos || []) for (const a of x.abonos || []) if (en(a.fecha)) ingresos.push({ plaza: "", nombre: "Abono a " + x.persona, local: "", monto: Number(a.monto || 0), nota: a.nota || "", tono: "" });
   gastos.sort((a, b) => (a.fecha || "").localeCompare(b.fecha || ""));
   // Deuda Sandy sale sola de Préstamos (lo que le prestaron en ese periodo). Sergio, 29 nov 2026: «que la haga toda su chamba».
   // Lo anotado a mano se queda, salvo si repite un préstamo (mismo monto y el nombre de quien prestó): así no se cuenta doble.
   const norm = t => " " + sinAcento(String(t || "").toLowerCase()).replace(/[^a-z0-9]+/g, " ").trim() + " ";
-  // Préstamos: el saldo pendiente sale cada mes hasta liquidarse (Sandra, 8 dic 2026). Los de meses anteriores no suman al total de este mes.
+  // Préstamos: el saldo pendiente sale cada mes hasta liquidarse; el total de Deuda Sandy suma anteriores y nuevas (Sandra, 8 dic 2026).
   const saldoAl = x => Math.max(0, Number(x.monto || 0) - (x.abonos || []).filter(a => (a.fecha || "") <= per.hasta).reduce((t, a) => t + Number(a.monto || 0), 0));
   const dePrestamos = (E.prestamos || []).filter(x => en(x.fecha) || (x.fecha < per.desde && saldoAl(x) > 0)).map(x => ({ prestamoId: x.id, concepto: "Préstamo " + x.persona + (x.nota ? " (" + x.nota + ")" : ""), persona: x.persona, monto: saldoAl(x), montoOrig: Number(x.monto || 0), fecha: x.fecha, arrastre: !en(x.fecha) }));
   const aMano = (E.deudaSandy || []).filter(x => en(x.fecha) && !dePrestamos.some(p => Number(x.monto || 0) === p.montoOrig && norm(p.persona).trim() && norm(x.concepto).includes(norm(p.persona))))
@@ -2290,7 +2290,8 @@ function reporteDe(per) {
   // «Debo rentas» (como la hoja de Sandra): lo que quedó sin pagar de la renta de ese mes, por recuperar. Es aparte: no suma ni resta al saldo.
   const debo = per.tipo === "mes" ? activos().filter(c => cubreMes(c, per.clave)).map(c => ({ c, x: cargo(c, per.clave), l: local(c.localId) })).filter(o => o.x.saldo > 0)
     .map(o => ({ cid: o.c.id, nombre: nombreReporte(o.l, o.c), local: o.l ? o.l.numero : "", monto: o.x.saldo })) : [];
-  const tI = suma(ingresos), tG = suma(gastos), tD = suma(deuda.filter(x => !x.arrastre));
+  // Deuda Sandy del reporte = deudas anteriores pendientes + deudas nuevas (Sandra, 8 dic 2026: «para saber cuánto dinero debo aún»).
+  const tI = suma(ingresos), tG = suma(gastos), tD = suma(deuda);
   return { per, ingresos, gastos, deuda, debo, tDebo: suma(debo), tI, tG, tD, saldo: tI - tG + tD, delExcel: !!hist, entregadoExcel: hist ? Number(hist.entregado || 0) : 0,
     efectivoPagos: E.pagos.filter(x => en(x.fecha) && /efectivo/i.test(x.forma || "")).reduce((s, x) => s + Number(x.monto || 0), 0) };
 }
@@ -2314,10 +2315,10 @@ function vReporte(arg) {
     ${fijo ? `<p class="aviso">Mes cerrado: es la copia guardada. Para cambiarlo, reábrelo en <a href="#/cierre/${per.clave}">Cierre de mes</a>.</p>` : ""}
     ${R.delExcel ? `<p class="aviso">Mes del Excel (antes de la app). Los gastos que se separaron como personales no salen aquí.</p>` : ""}
     ${htmlReporte(R, fijo)}
-    <div class="rep-ley"><span><i class="sw vacio"></i>Vacío</span><span><i class="sw debe"></i>Con adeudo</span><span><i class="sw deu"></i>Deuda Sandy</span><span><i class="sw debo"></i>Debo rentas</span></div>
+    <div class="rep-ley"><span><i class="sw vacio"></i>Vacío</span><span><i class="sw debe"></i>Con adeudo</span><span><i class="sw deu"></i>Pago Sandy</span><span><i class="sw debo"></i>Debo rentas</span></div>
     <div class="dos"><button class="btn" onclick="reporteArchivo('pdf')">${ic("pdf")}PDF</button><button class="btn sec" onclick="reporteArchivo('csv')">${ic("gasto")}Excel (CSV)</button></div>
     <a class="btn sec chico" href="#/reporte/${per.año}">Para el contador (todo el año)</a>
-    <p class="sub" style="font-weight:400">Ingresos = pagos recibidos ${per.tipo === "mes" ? "en el mes" : "en la semana"}. Gastos = gastos pagados, reparaciones y pagos de préstamos. Lo personal no entra. Deuda Sandy (sale sola de Préstamos, más lo que agregues) se suma al saldo.</p>`, "#/mas");
+    <p class="sub" style="font-weight:400">Ingresos = pagos recibidos y abonos a deudas ${per.tipo === "mes" ? "en el mes" : "en la semana"}. Gastos = gastos pagados y reparaciones. Lo personal no entra. Pago Sandy (sale solo de Préstamos, más lo que agregues) se suma al saldo.</p>`, "#/mas");
 }
 function htmlReporte(R, fijo) {
   let plazaAnt = null, ing = "";
@@ -2336,15 +2337,15 @@ function htmlReporte(R, fijo) {
         <tfoot><tr class="tot"><td>Total:</td><td class="m">${pesos(R.tI)}</td><td></td></tr></tfoot></table></div>
       <div class="rep-col"><table class="rep-t gas"><thead><tr><th colspan="2">GASTOS</th></tr></thead><tbody>${gas}</tbody>
         <tfoot><tr class="tot"><td>Total:</td><td class="m">${pesos(R.tG)}</td></tr></tfoot></table>
-        <table class="rep-t deu"><thead><tr><th colspan="2">Deuda Sandy</th></tr></thead><tbody>${deu}</tbody></table>
-        ${fijo ? "" : `<button type="button" class="btn sec chico" onclick="editarDeudaSandy('')">${ic("mas")}Agregar a Deuda Sandy</button>`}
+        <table class="rep-t deu"><thead><tr><th colspan="2">Pago Sandy</th></tr></thead><tbody>${deu}</tbody></table>
+        ${fijo ? "" : `<button type="button" class="btn sec chico" onclick="editarDeudaSandy('')">${ic("mas")}Agregar a Pago Sandy</button>`}
         ${R.per.tipo === "mes" ? `<table class="rep-t deu"><thead><tr><th colspan="2">Debo rentas</th></tr></thead><tbody>${(R.debo || []).map(d => `<tr class="debo-f"><td>${fijo || !d.cid ? esc(d.nombre) : `<button type="button" class="rep-link" onclick="detalleCargo('${d.cid}','${R.per.clave}')">${esc(d.nombre)}</button>`}${d.local ? `<small>${esc(d.local)}</small>` : ""}</td><td class="m">${pesos(d.monto)}</td></tr>`).join("") || `<tr><td colspan="2" class="vacio-t">Nadie debe este mes</td></tr>`}</tbody></table>` : ""}</div>
     </div>
     <div class="rep-cols">
       <table class="rep-t res"><tbody>
         <tr class="r-ing"><td>Total Ingresos:</td><td class="m">${pesos(R.tI)}</td></tr>
         <tr class="r-gas"><td>Total Gastos:</td><td class="m">${pesos(R.tG)}</td></tr>
-        <tr class="r-deu"><td>Deuda Sandy</td><td class="m">${pesos(R.tD)}</td></tr>
+        <tr class="r-deu"><td>Pago Sandy</td><td class="m">${pesos(R.tD)}</td></tr>
         <tr class="r-sal"><td>Saldo:</td><td class="m">${pesoSigno(R.saldo)}</td></tr></tbody></table>
       <table class="rep-t res"><tbody>
         <tr><td>Banco</td><td class="m">${pesoSigno(R.banco)}</td></tr>
@@ -2373,7 +2374,7 @@ function editarDeudaSandy(id) {
     <p class="sub" style="font-weight:400">Se suma al saldo, como en la hoja de Sandra.</p>
     <button class="btn">Guardar</button>
     ${x.id && Number(x.monto) ? `<button type="button" class="btn sec" onclick="deudaSandyPagada('${x.id}')">✅ Ya se pagó (queda en $0)</button>` : ""}
-    ${x.id ? `<button type="button" class="btn sec" onclick="borrarDeudaSandy('${x.id}')">Borrar</button>` : ""}</form>`, x.id ? "Deuda Sandy" : "Agregar a Deuda Sandy");
+    ${x.id ? `<button type="button" class="btn sec" onclick="borrarDeudaSandy('${x.id}')">Borrar</button>` : ""}</form>`, x.id ? "Pago Sandy" : "Agregar a Pago Sandy");
   if (!x.id) setTimeout(() => $("#rmonto") && $("#rmonto").focus(), 60);
   $("#fds").onsubmit = async ev => {
     ev.preventDefault();
@@ -2386,7 +2387,7 @@ function editarDeudaSandy(id) {
   };
 }
 async function borrarDeudaSandy(id) {
-  if (!confirm("¿Borrar este renglón de Deuda Sandy?")) return;
+  if (!confirm("¿Borrar este renglón de Pago Sandy?")) return;
   E.deudaSandy = (E.deudaSandy || []).filter(x => x.id !== id);
   await guardar(); cerrarHoja(); render();
 }
@@ -2419,12 +2420,12 @@ function reporteCSV(R) {
   for (const x of R.ingresos) { izq.push([x.plaza !== plazaAnt ? x.plaza : "", x.nombre + (x.local ? " (" + x.local + ")" : ""), x.tono === "vacio" && !x.monto ? "" : x.monto, x.nota]); plazaAnt = x.plaza; }
   izq.push(["", "Total:", R.tI, ""]);
   const der = [[R.fechaEntrega ? "Entregado " + fechaBonita(R.fechaEntrega) : "Sin entregar", ""], ["GASTOS", ""], ...R.gastos.map(g => [g.concepto + (g.nota ? " (" + g.nota + ")" : ""), g.monto]),
-    ["Total:", R.tG], ["", ""], ["Deuda Sandy", ""], ...R.deuda.map(d => [d.concepto, d.monto]),
+    ["Total:", R.tG], ["", ""], ["Pago Sandy", ""], ...R.deuda.map(d => [d.concepto, d.monto]),
     ...(R.per.tipo === "mes" ? [["", ""], ["Debo Rentas", ""], ...(R.debo || []).map(d => [d.nombre + (d.local ? " (" + d.local + ")" : ""), d.monto])] : [])];
   const filas = [];
   for (let i = 0; i < Math.max(izq.length, der.length); i++) filas.push([...(izq[i] || ["", "", "", ""]), "", ...(der[i] || ["", ""])]);
   filas.push([], ["", "Total Ingresos:", R.tI, "", "", "Banco", R.banco], ["", "Total Gastos:", R.tG, "", "", "Efectivo", R.efectivo],
-    ["", "Deuda Sandy", R.tD, "", "", "Total Entregado:", R.entregado], ["", "Saldo:", R.saldo]);
+    ["", "Pago Sandy", R.tD, "", "", "Total Entregado:", R.entregado], ["", "Saldo:", R.saldo]);
   return csv(filas);
 }
 // PDF con los colores de la hoja: ingresos y gastos lado a lado; si no caben, siguen en la hoja siguiente.
@@ -2480,7 +2481,7 @@ function reportePDF(R, nombreArchivo) {
   const der = [{ celdas: ["GASTOS"], anchos: [1], fondo: C.gas, negrita: true, centro: true },
     ...(R.gastos.length ? R.gastos.map(g => ({ celdas: [g.concepto, pesos(g.monto)], anchos: AG, der: D2 })) : [{ celdas: ["Sin gastos", ""], anchos: AG }]),
     { celdas: ["Total:", pesos(R.tG)], anchos: AG, der: D2, fondo: C.gas, negrita: true }];
-  const deu = [{ celdas: ["Deuda Sandy", ""], anchos: AG, negrita: true }, ...R.deuda.map(d => ({ celdas: [d.concepto, pesos(d.monto)], anchos: AG, der: D2, fondo: C.deu })),
+  const deu = [{ celdas: ["Pago Sandy", ""], anchos: AG, negrita: true }, ...R.deuda.map(d => ({ celdas: [d.concepto, pesos(d.monto)], anchos: AG, der: D2, fondo: C.deu })),
     ...(R.per.tipo === "mes" ? [{ celdas: ["", ""], anchos: AG, sinBorde: true }, { celdas: ["Debo Rentas", ""], anchos: AG, negrita: true }, ...(R.debo || []).map(d => ({ celdas: [d.nombre + (d.local ? " (" + d.local + ")" : ""), pesos(d.monto)], anchos: AG, der: D2, fondo: C.debo }))] : [])];
   const derTodo = [...der, { celdas: ["", ""], anchos: AG, sinBorde: true }, ...deu];
   const suma = (fs, w) => fs.reduce((t, f) => t + altoDe(f, w), 0);
@@ -2501,7 +2502,7 @@ function reportePDF(R, nombreArchivo) {
   if (y + RH * 4 > TOPE) { pag++; doc.addPage(); y = M; }
   doc.setPage(pag);
   const AR = [0.6, 0.4], DR = [false, true];
-  [["Total Ingresos:", pesos(R.tI), C.mor], ["Total Gastos:", pesos(R.tG), C.gas], ["Deuda Sandy", pesos(R.tD), C.deu], ["Saldo:", pesoSigno(R.saldo), C.sal]]
+  [["Total Ingresos:", pesos(R.tI), C.mor], ["Total Gastos:", pesos(R.tG), C.gas], ["Pago Sandy", pesos(R.tD), C.deu], ["Saldo:", pesoSigno(R.saldo), C.sal]]
     .forEach(([t, v, c], i) => renglon(M, y + i * RH, CW * 0.8, { celdas: [t, v], anchos: AR, der: DR, fondo: c, negrita: i === 3, blanco: i === 0 }));
   [["Banco", pesoSigno(R.banco), null], ["Efectivo", pesoSigno(R.efectivo), null], ["Total Entregado:", pesoSigno(R.entregado), C.sal]]
     .forEach(([t, v, c], i) => renglon(M + CW + G, y + i * RH, CW, { celdas: [t, v], anchos: AR, der: DR, fondo: c, negrita: i === 2 }));
@@ -3264,7 +3265,7 @@ function cierreDe(mes) {
   const hist = (E.historico || {})[mes];
   const histIngresos = hist ? hist.ingresos.reduce((s, x) => s + Number(x.monto || 0), 0) : 0;
   const histGastos = hist ? hist.gastos.reduce((s, x) => s + Number(x.monto || 0), 0) : 0;
-  const ingresos = pagosMes.reduce((s, p) => s + Number(p.monto || 0), 0) + histIngresos;
+  const ingresos = pagosMes.reduce((s, p) => s + Number(p.monto || 0), 0) + histIngresos + (E.prestamos || []).flatMap(x => x.abonos || []).filter(a => (a.fecha || "").startsWith(mes)).reduce((t, a) => t + Number(a.monto || 0), 0);
   const gastos = gastosMes.reduce((s, g) => s + Number(g.monto || 0), 0) + histGastos;
   const reparaciones = repMes.reduce((s, r) => s + Number(r.costo || 0), 0);
   // «Debo rentas» (como la hoja de Sandra): lo que quedó sin pagar de la renta de este mes. No suma a ingresos hasta que paguen.

@@ -58,8 +58,8 @@ const LOCALES_INICIALES = [
 const DOCS_EXPEDIENTE = [
   { id: "ineInq", nombre: "INE del inquilino", foto: true, vigencia: true },
   { id: "compInq", nombre: "Comprobante de domicilio del inquilino", foto: true, fecha: true },
-  { id: "ineFia", nombre: "INE del fiador", foto: true, vigencia: true },
-  { id: "compFia", nombre: "Comprobante de domicilio del fiador", foto: true, fecha: true },
+  { id: "ineFia", nombre: "INE del obligado solidario", foto: true, vigencia: true },
+  { id: "compFia", nombre: "Comprobante de domicilio del obligado solidario", foto: true, fecha: true },
   { id: "pagRenta", nombre: "Pagarés firmados (11)", foto: true },
   { id: "contrato", nombre: "Contrato firmado", foto: true },
 ];
@@ -94,7 +94,7 @@ const TEXTO_REQUISITOS_ANTERIOR_FIRMAR = "*Al firmar*\n• Pagaré por un mes de
 const TEXTO_REQUISITOS =
   "Hola, para preparar tu contrato del local necesito que me mandes por aquí foto clara de:\n\n" +
   "*Inquilino*\n• INE vigente (por ambos lados)\n• Comprobante de domicilio no mayor a 3 meses\n• Nombre completo, correo y giro del negocio\n\n" +
-  "*Fiador solidario*\n• INE vigente (por ambos lados)\n• Comprobante de domicilio no mayor a 3 meses\n\nGracias.";
+  "*Obligado solidario*\n• INE vigente (por ambos lados)\n• Comprobante de domicilio no mayor a 3 meses\n\nGracias.";
 
 // Contrato provisional anterior: si un celular lo tiene, se cambia por el de los contratos firmados.
 const INICIO_PLANTILLA_PROVISIONAL = "CONTRATO DE ARRENDAMIENTO DE LOCAL COMERCIAL\n\nEn {CIUDAD}, Jalisco, a {FECHA}, celebran";
@@ -102,7 +102,7 @@ const INICIO_PLANTILLA_PROVISIONAL = "CONTRATO DE ARRENDAMIENTO DE LOCAL COMERCI
 // Contrato modelo: el mismo texto de los contratos firmados de Sandra (2026). Se edita en Ajustes > Contrato.
 const PLANTILLA_CONTRATO = `CONTRATO DE ARRENDAMIENTO
 
-En la Ciudad de Guadalajara, Jalisco, a {FECHA}, comparecieron: Por una parte, {ARRENDADOR}, a quien en lo sucesivo se le denominará como "LA PARTE ARRENDADORA". Por otra parte, {INQUILINO}, a quien en lo sucesivo se le denominará como "LA PARTE ARRENDATARIA". Por última parte {FIADOR}, a quien en lo sucesivo se le denominará como "LA PARTE FIADORA". Los comparecientes dijeron que tienen celebrado UN CONTRATO DE ARRENDAMIENTO, el cual sujetan a las siguientes:
+En la Ciudad de Guadalajara, Jalisco, a {FECHA}, comparecieron: Por una parte, {ARRENDADOR}, a quien en lo sucesivo se le denominará como "LA PARTE ARRENDADORA". Por otra parte, {INQUILINO}, a quien en lo sucesivo se le denominará como "LA PARTE ARRENDATARIA". Por última parte {FIADOR}, a quien en lo sucesivo se le denominará como "LA PARTE OBLIGADA SOLIDARIA". Los comparecientes dijeron que tienen celebrado UN CONTRATO DE ARRENDAMIENTO, el cual sujetan a las siguientes:
 
 CLÁUSULAS
 
@@ -150,19 +150,19 @@ DÉCIMA TERCERA.- "LA PARTE ARRENDATARIA" entrega y "LA PARTE ARRENDADORA" recib
 
 DÉCIMA CUARTA.- Para todos los efectos a que se refiere la Ley de Extinción de Dominio del Estado de Jalisco y la Ley Federal de Extinción de Dominio, Reglamentaria del Artículo 22 veintidós de la Constitución Política de los Estados Unidos Mexicanos, "LA PARTE ARRENDATARIA" manifiesta que el inmueble arrendado lo utilizará y destinará solo para fines lícitos y de acuerdo a lo manifestado en la Cláusula Primera del presente contrato, por lo que el inmueble arrendado no lo utilizará ni lo destinará para fines ilícitos, liberando a "LA PARTE ARRENDADORA" de cualquier responsabilidad civil, penal, fiscal o de otra índole que pudiera generarse en perjuicio de "LA PARTE ARRENDADORA" o de sus bienes.
 
-DÉCIMA QUINTA.- "LA PARTE FIADORA", quien acude a la celebración de este contrato, se obliga a favor de "LA PARTE ARRENDADORA", constituyéndose junto con "LA PARTE ARRENDATARIA" como deudor directo, universal y solidario, con renuncia a los derechos de orden y excusión, por todo el tiempo que dure la obligación de "LA PARTE ARRENDATARIA" y hasta la total devolución del inmueble, tanto la material como la jurídica, por lo que "LA PARTE FIADORA" renuncia expresamente a lo establecido por el artículo 2143 dos mil ciento cuarenta y tres del Código Civil para el Estado de Jalisco.
+DÉCIMA QUINTA.- "LA PARTE OBLIGADA SOLIDARIA", quien acude a la celebración de este contrato, se obliga a favor de "LA PARTE ARRENDADORA", constituyéndose junto con "LA PARTE ARRENDATARIA" como deudor directo, universal y solidario, con renuncia a los derechos de orden y excusión, por todo el tiempo que dure la obligación de "LA PARTE ARRENDATARIA" y hasta la total devolución del inmueble, tanto la material como la jurídica, por lo que "LA PARTE OBLIGADA SOLIDARIA" renuncia expresamente a lo establecido por el artículo 2143 dos mil ciento cuarenta y tres del Código Civil para el Estado de Jalisco.
 
-DÉCIMA SEXTA.- "LA PARTE FIADORA" manifiesta que es una persona solvente y se obliga a conservar dicha solvencia durante todo el tiempo que dure la ocupación del inmueble y hasta su total desocupación y pago de las obligaciones a cargo de "LA PARTE ARRENDATARIA".
+DÉCIMA SEXTA.- "LA PARTE OBLIGADA SOLIDARIA" manifiesta que es una persona solvente y se obliga a conservar dicha solvencia durante todo el tiempo que dure la ocupación del inmueble y hasta su total desocupación y pago de las obligaciones a cargo de "LA PARTE ARRENDATARIA".
 
 DÉCIMA SÉPTIMA.- Para la interpretación y cumplimiento del presente contrato, las partes se someten a la jurisdicción y competencia de los Tribunales del Primer Partido Judicial en el Estado de Jalisco, renunciando a cualquier otro fuero que les pudiera corresponder por razón de su domicilio presente o futuro.
 
-DÉCIMA OCTAVA.- DOMICILIO: "LA PARTE ARRENDADORA" señala como su domicilio el ubicado en {DOM_ARRENDADORA}. "LA PARTE ARRENDATARIA" señala como su domicilio el ubicado en {INQ_DOMICILIO}. "LA PARTE FIADORA" señala como su domicilio el ubicado en {FIA_DOMICILIO}. Cada parte lo señala como su domicilio convencional para oír y recibir toda clase de notificaciones.
+DÉCIMA OCTAVA.- DOMICILIO: "LA PARTE ARRENDADORA" señala como su domicilio el ubicado en {DOM_ARRENDADORA}. "LA PARTE ARRENDATARIA" señala como su domicilio el ubicado en {INQ_DOMICILIO}. "LA PARTE OBLIGADA SOLIDARIA" señala como su domicilio el ubicado en {FIA_DOMICILIO}. Cada parte lo señala como su domicilio convencional para oír y recibir toda clase de notificaciones.
 
 LEÍDO lo anterior por las partes comparecientes y advertidos de su valor, alcance y consecuencias legales, se manifestaron conformes con su contenido, lo ratificaron y firmaron el día de su fecha. {CIUDAD}, Jalisco, a {FECHA}.
 
 
 _______________________          _______________________          _______________________
-ARRENDADOR                       ARRENDATARIO                     FIADOR
+ARRENDADOR                       ARRENDATARIO                     OBLIGADO SOLIDARIO
 {FIRMA_ARRENDADOR}
                                  {INQUILINO}                      {FIADOR}`;
 
