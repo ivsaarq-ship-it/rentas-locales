@@ -968,9 +968,8 @@ function vInicio(arg) {
       <a class="kpi" href="#/gastos"><span>Gastos</span><b>${pesos(cm.gastos + cm.reparaciones)}</b></a>
       <a class="kpi" href="#/personales/${mes}"><span>Personal</span><b>${pesos(cm.personales)}</b></a>
       <a class="kpi" href="#/prestamos"><span>Préstamo</span><b>${pesos(pagoPrestamos)}</b></a>
-      <a class="kpi banco" href="#/cierre/${mes}"><span>Bancos</span><b class="${banco < 0 ? "rojo" : ""}">${pesos(banco)}</b></a>
+      <a class="kpi banco" href="#/cierre/${mes}" style="background:linear-gradient(135deg,var(--p-menta),var(--p-turq));text-align:center"><span>Total</span><b class="${banco < 0 ? "rojo" : ""}">${pesos(banco)}</b></a>
     </div>
-    <a class="card" href="#/cierre/${mes}" style="display:block;margin:8px 0;padding:12px 16px;background:linear-gradient(135deg,var(--p-menta),var(--p-turq));color:var(--p-mor);text-decoration:none"><small style="font-weight:600">Total entregado (reporte de cierre)</small><b style="display:block;font-size:22px">${pesos(reporteVivo(periodoDe(mes)).entregado)}</b></a>
     <div class="cuatro"><a class="btn" href="#/pagos/${mes}">${ic("pago")}Pago</a><button class="btn sec" onclick="movimiento('gasto')">${ic("gasto")}Gasto</button>
       <button class="btn sec" onclick="movimiento('personal')">${ic("gasto")}Personal</button><button class="btn sec" onclick="movimiento('prestamo')">${ic("mas")}Préstamo</button></div>
     ${guiaArranque()}
