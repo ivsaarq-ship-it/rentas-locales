@@ -959,8 +959,9 @@ function vInicio(arg) {
   const finMes = mes + "-31";
   const pagoPrestamos = (E.prestamos || []).filter(x => (x.fecha || "") <= finMes).reduce((t, x) => t + Math.max(0, Number(x.monto || 0) - (x.abonos || []).filter(a => (a.fecha || "") <= finMes).reduce((u, a) => u + Number(a.monto || 0), 0)), 0);
   // Bancos: los abonos bajan el banco; lo personal (gastos personales) es solo informativo (Sandra, 8 dic 2026).
-  // Bancos: cobrado − gastos − reparaciones. Lo personal y los préstamos son solo informativos (Sandra, 9 dic 2026).
-  const banco = cm.ingresos - cm.gastos - cm.reparaciones;
+  // Total (antes Bancos): cobrado + Pago Sandy − gastos − reparaciones; lo personal y el acumulado de préstamos son informativos.
+  const abonosMes = (E.prestamos || []).flatMap(x => x.abonos || []).filter(a => enMes(a.fecha)).reduce((t, a) => t + Number(a.monto || 0), 0);
+  const banco = cm.ingresos + abonosMes - cm.gastos - cm.reparaciones; // Total = cobrado + Pago Sandy − gastos (Sandra, 9 dic 2026)
   pantalla("Hola, " + E.ajustes.arrendador.split(" ")[0], fechaHoy + " · " + rent + " de " + E.locales.length + " rentados", `
     ${selectorMeses(mes)}
     <div class="kpis cinco">
@@ -2294,7 +2295,7 @@ function reporteDe(per) {
   // Deuda Sandy del reporte = deudas anteriores pendientes + deudas nuevas (Sandra, 8 dic 2026: «para saber cuánto dinero debo aún»).
   const tI = suma(ingresos), tG = suma(gastos), tD = suma(deuda);
   const tPago = (E.prestamos || []).flatMap(x => x.abonos || []).filter(a => en(a.fecha)).reduce((t, a) => t + Number(a.monto || 0), 0);
-  return { per, ingresos, gastos, deuda, debo, tDebo: suma(debo), tI, tG, tD, tPago, saldo: tI - tG, delExcel: !!hist, entregadoExcel: hist ? Number(hist.entregado || 0) : 0,
+  return { per, ingresos, gastos, deuda, debo, tDebo: suma(debo), tI, tG, tD, tPago, saldo: tI + tPago - tG, // Ingresos + Pago Sandy − Gastos (Sandra, 9 dic 2026) delExcel: !!hist, entregadoExcel: hist ? Number(hist.entregado || 0) : 0,
     efectivoPagos: E.pagos.filter(x => en(x.fecha) && /efectivo/i.test(x.forma || "")).reduce((s, x) => s + Number(x.monto || 0), 0) };
 }
 // Banco, efectivo y fecha de entrega los pone Sandra; no se congelan al cerrar el mes.
@@ -2320,7 +2321,7 @@ function vReporte(arg) {
     <div class="rep-ley"><span><i class="sw vacio"></i>Vacío</span><span><i class="sw debe"></i>Con adeudo</span><span><i class="sw deu"></i>Deuda Sandy</span><span><i class="sw debo"></i>Debo rentas</span></div>
     <div class="dos"><button class="btn" onclick="reporteArchivo('pdf')">${ic("pdf")}PDF</button><button class="btn sec" onclick="reporteArchivo('csv')">${ic("gasto")}Excel (CSV)</button></div>
     <a class="btn sec chico" href="#/reporte/${per.año}">Para el contador (todo el año)</a>
-    <p class="sub" style="font-weight:400">Ingresos = pagos recibidos ${per.tipo === "mes" ? "en el mes" : "en la semana"}. Gastos = gastos pagados y reparaciones. Lo personal no entra. Deuda Sandy = lo que falta por pagar de cada deuda. Pago Sandy = abonos del periodo. Los dos son solo informativos y no cambian el saldo.</p>`, "#/mas");
+    <p class="sub" style="font-weight:400">Ingresos = pagos recibidos ${per.tipo === "mes" ? "en el mes" : "en la semana"}. Gastos = gastos pagados y reparaciones. Lo personal no entra. Deuda Sandy = lo que falta por pagar de cada deuda (informativo). Saldo = Ingresos + Pago Sandy (abonos del periodo) − Gastos.</p>`, "#/mas");
 }
 function htmlReporte(R, fijo) {
   let plazaAnt = null, ing = "";
@@ -2346,8 +2347,8 @@ function htmlReporte(R, fijo) {
     <div class="rep-cols">
       <table class="rep-t res"><tbody>
         <tr class="r-ing"><td>Total Ingresos:</td><td class="m">${pesos(R.tI)}</td></tr>
-        <tr class="r-gas"><td>Total Gastos:</td><td class="m">${pesos(R.tG)}</td></tr>
         <tr class="r-deu"><td>Pago Sandy</td><td class="m">${pesos(R.tPago || 0)}</td></tr>
+        <tr class="r-gas"><td>Total Gastos:</td><td class="m">${pesos(R.tG)}</td></tr>
         <tr class="r-sal"><td>Saldo:</td><td class="m">${pesoSigno(R.saldo)}</td></tr></tbody></table>
       <table class="rep-t res"><tbody>
         <tr><td>Banco</td><td class="m">${pesoSigno(R.banco)}</td></tr>
@@ -2426,8 +2427,8 @@ function reporteCSV(R) {
     ...(R.per.tipo === "mes" ? [["", ""], ["Debo Rentas", ""], ...(R.debo || []).map(d => [d.nombre + (d.local ? " (" + d.local + ")" : ""), d.monto])] : [])];
   const filas = [];
   for (let i = 0; i < Math.max(izq.length, der.length); i++) filas.push([...(izq[i] || ["", "", "", ""]), "", ...(der[i] || ["", ""])]);
-  filas.push([], ["", "Total Ingresos:", R.tI, "", "", "Banco", R.banco], ["", "Total Gastos:", R.tG, "", "", "Efectivo", R.efectivo],
-    ["", "Pago Sandy", R.tPago || 0, "", "", "Total Entregado:", R.entregado], ["", "Saldo:", R.saldo]);
+  filas.push([], ["", "Total Ingresos:", R.tI, "", "", "Banco", R.banco], ["", "Pago Sandy", R.tPago || 0, "", "", "Efectivo", R.efectivo],
+    ["", "Total Gastos:", R.tG, "", "", "Total Entregado:", R.entregado], ["", "Saldo:", R.saldo]);
   return csv(filas);
 }
 // PDF con los colores de la hoja: ingresos y gastos lado a lado; si no caben, siguen en la hoja siguiente.
@@ -2504,7 +2505,7 @@ function reportePDF(R, nombreArchivo) {
   if (y + RH * 4 > TOPE) { pag++; doc.addPage(); y = M; }
   doc.setPage(pag);
   const AR = [0.6, 0.4], DR = [false, true];
-  [["Total Ingresos:", pesos(R.tI), C.mor], ["Total Gastos:", pesos(R.tG), C.gas], ["Pago Sandy", pesos(R.tPago || 0), C.deu], ["Saldo:", pesoSigno(R.saldo), C.sal]]
+  [["Total Ingresos:", pesos(R.tI), C.mor], ["Pago Sandy", pesos(R.tPago || 0), C.deu], ["Total Gastos:", pesos(R.tG), C.gas], ["Saldo:", pesoSigno(R.saldo), C.sal]]
     .forEach(([t, v, c], i) => renglon(M, y + i * RH, CW * 0.8, { celdas: [t, v], anchos: AR, der: DR, fondo: c, negrita: i === 3, blanco: i === 0 }));
   [["Banco", pesoSigno(R.banco), null], ["Efectivo", pesoSigno(R.efectivo), null], ["Total Entregado:", pesoSigno(R.entregado), C.sal]]
     .forEach(([t, v, c], i) => renglon(M + CW + G, y + i * RH, CW, { celdas: [t, v], anchos: AR, der: DR, fondo: c, negrita: i === 2 }));
