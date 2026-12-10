@@ -20,7 +20,6 @@ const PLAZAS_INICIALES = [
   { id: "STM", municipio: "Tlaquepaque", nombre: "Sta. María", direccion: "Prolongación Colón 6102, Col. Santa María Tequepexpan, C.P. 45601, Tlaquepaque, Jal." },
   { id: "BAZ", municipio: "Tlaquepaque", nombre: "Bazar Sur", direccion: "Cerca de Colón 1000, Santa María Tequepexpan, 45601 San Pedro Tlaquepaque, Jal." },
   { id: "VAR", municipio: "Guadalajara", nombre: "Plaza Variedades", direccion: "Av. Juárez 165, Plaza Variedades, Col. Centro, Guadalajara, Jal." },
-  { id: "LMT", municipio: "Zapopan", nombre: "López Mateos", direccion: "Plaza Comercial Sur VIP, Av. Adolfo López Mateos Sur 2043, El Mante, 45235 Zapopan, Jal." },
 ];
 
 // [plaza, número, nivel, giro, estado]
@@ -51,8 +50,6 @@ const LOCALES_INICIALES = [
   ["BAZ", "Local", "", "", "venta"],
   ["VAR", "124-B", "", "Venta de ropa", "rentado"],
   ["VAR", "125-B", "", "Venta de ropa", "rentado"],
-  ["LMT", "Local 1", "Planta baja", "", "entrega"],
-  ["LMT", "Local 2", "Planta baja", "", "entrega"],
 ];
 
 const DOCS_EXPEDIENTE = [

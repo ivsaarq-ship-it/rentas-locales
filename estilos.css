@@ -345,7 +345,7 @@ main{padding-bottom:104px}
 .rep-t tr.deu-f td{background:var(--h-deu)}
 .rep-t td.vacio-t{text-align:center;color:var(--gris)}
 .rep-t.res td{font-weight:700}
-.rep-t tr.r-ing td{background:var(--h-ing2)} .rep-t tr.r-gas td{background:var(--h-gas)} .rep-t tr.r-deu td{background:var(--h-deu)} .rep-t tr.r-sal td{background:var(--h-sal);font-weight:800}
+.rep-t tr.r-ing td{background:var(--h-ing2)} .rep-t tr.r-gas td{background:#fff;color:#000;border:1px solid #D9D2C7} .rep-t tr.r-deu td{background:var(--h-deu)} .rep-t tr.r-sal td{background:var(--h-sal);font-weight:800}
 .rep-link{border:0;background:none;padding:0;margin:0;font:inherit;color:inherit;text-align:left;cursor:pointer;text-decoration:underline dotted;min-height:34px;width:100%}
 .rep-ley{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;color:var(--gris3);margin:0 0 8px}
 .rep-ley span{display:inline-flex;align-items:center;gap:6px}

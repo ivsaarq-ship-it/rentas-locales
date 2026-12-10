@@ -69,6 +69,18 @@ function estadoInicial() {
 // Completa datos que no existían en versiones anteriores de la app.
 function migrar(e) {
   const a = e.ajustes;
+  // Fuera López Mateos de todos lados (Sandra, 9 dic 2026). Los gastos ya anotados se quedan, sin plaza.
+  if (!e.sinLopezMateos) {
+    const ls = new Set((e.locales || []).filter(l => l.plazaId === "LMT").map(l => l.id));
+    const cs = new Set((e.contratos || []).filter(c => ls.has(c.localId)).map(c => c.id));
+    e.plazas = (e.plazas || []).filter(p => p.id !== "LMT");
+    e.locales = (e.locales || []).filter(l => !ls.has(l.id));
+    e.contratos = (e.contratos || []).filter(c => !cs.has(c.id));
+    e.pagos = (e.pagos || []).filter(x => !cs.has(x.contratoId));
+    e.obligaciones = (e.obligaciones || []).filter(o => o.plazaId !== "LMT" && !ls.has(o.localId));
+    for (const g of e.gastos || []) if (g.plazaId === "LMT") g.plazaId = "";
+    e.sinLopezMateos = true;
+  }
   if (!a.municipios) a.municipios = structuredClone(MUNICIPIOS_INICIALES);
   if (!a.inePropietaria) a.inePropietaria = [];
   if (!a.docsLicencia || a.docsLicencia === DOCS_LICENCIA_ANTERIOR) a.docsLicencia = DOCS_LICENCIA_TEXTO;
@@ -2505,7 +2517,7 @@ function reportePDF(R, nombreArchivo) {
   if (y + RH * 4 > TOPE) { pag++; doc.addPage(); y = M; }
   doc.setPage(pag);
   const AR = [0.6, 0.4], DR = [false, true];
-  [["Total Ingresos:", pesos(R.tI), C.mor], ["Pago Sandy", pesos(R.tPago || 0), C.deu], ["Total Gastos:", pesos(R.tG), C.gas], ["Saldo:", pesoSigno(R.saldo), C.sal]]
+  [["Total Ingresos:", pesos(R.tI), C.mor], ["Pago Sandy", pesos(R.tPago || 0), C.deu], ["Total Gastos:", pesos(R.tG), [255, 255, 255]], ["Saldo:", pesoSigno(R.saldo), C.sal]]
     .forEach(([t, v, c], i) => renglon(M, y + i * RH, CW * 0.8, { celdas: [t, v], anchos: AR, der: DR, fondo: c, negrita: i === 3, blanco: i === 0 }));
   [["Banco", pesoSigno(R.banco), null], ["Efectivo", pesoSigno(R.efectivo), null], ["Total Entregado:", pesoSigno(R.entregado), C.sal]]
     .forEach(([t, v, c], i) => renglon(M + CW + G, y + i * RH, CW, { celdas: [t, v], anchos: AR, der: DR, fondo: c, negrita: i === 2 }));
