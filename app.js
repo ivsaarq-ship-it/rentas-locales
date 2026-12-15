@@ -819,7 +819,7 @@ function mensajeAviso(cid, tipo) {
     }
     case "renovar": {
       const l = local(c.localId), fechaLarga = f => { const d = aFecha(f); return d.getDate() + " de " + MESES[d.getMonth()] + " de " + d.getFullYear(); };
-      return `¡${hola.replace("Hola, ", "Hola, ")}! ¿Cómo has estado?\nOye, ya se acerca el ${fechaLarga(fin)}, que es cuando vence el contrato de tu local ${l.numero} (${plaza(l.plazaId).nombre}). Para ir adelantando la renovación y que todo quede listo a tiempo, te pediría por favor:\n• Tu INE vigente y la de tu fiador.\n• Comprobante de domicilio de los dos (de máximo 3 meses de antigüedad).\nLa propuesta de renta para este nuevo año es de ${pesos(rentaRenovar(c))} al mes.\n¡Quedo al pendiente, un saludo y gracias!`;
+      return `¡${hola}! ¿Cómo has estado?\nOye, ya se acerca el ${fechaLarga(fin)}, que es cuando vence el contrato de tu local ${l.numero} (${plaza(l.plazaId).nombre}). Para ir adelantando la renovación y que todo quede listo a tiempo, te pediría por favor:\n• Tu INE vigente y la de tu obligado solidario.\n• Comprobante de domicilio de los dos (de máximo 3 meses de antigüedad).\nLa propuesta de renta para este nuevo año es de ${pesos(rentaRenovar(c))} al mes.\n¡Quedo al pendiente, un saludo y gracias!`;
     }
     case "licencia":
       return l.licencia === "Sí" && l.licenciaVence
@@ -1114,6 +1114,7 @@ function vLocal(id) {
       <div class="dos"><button class="btn sec chico" onclick="compartirContrato('${c.id}')">${ic("pdf")}Contrato PDF</button><button class="btn sec chico" onclick="compartirPagares('${c.id}')">${ic("pdf")}Pagarés PDF</button></div>
       <div class="dato"><span>${c.rentaRenovacion ? "Renta para renovar" : "Renta sugerida al renovar"}</span><b>${pesos(rentaRenovar(c))}</b></div>
       <button class="btn sec chico" onclick="precioRenovacion('${c.id}')">Poner precio de renovación</button>
+      <button class="btn wa chico" onclick="avisoWA('${c.id}','renovar')">${ic("wa")}Mandar aviso de renovación por WhatsApp</button>
       ${dias <= E.ajustes.avisoRenovacion ? `<div class="aviso">Vence en ${dias} días</div>` : ""}
       <div class="dos"><button class="btn sec chico" onclick="renovar('${c.id}')">Renovar</button><button class="btn sec chico" onclick="terminar('${c.id}')">Terminar contrato</button></div></div>`;
 
