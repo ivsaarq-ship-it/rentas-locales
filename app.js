@@ -130,6 +130,12 @@ function migrar(e) {
   if (a.arrendador === "Sandra Velasco") a.arrendador = "Sandra Velasco Soto";
   if (a.propietarias === undefined) a.propietarias = a.arrendador + " | ";
   if (!a.plantillaContrato || a.plantillaContrato.startsWith(INICIO_PLANTILLA_PROVISIONAL)) a.plantillaContrato = PLANTILLA_CONTRATO;
+  // Contratos nuevos hechos antes de saber quién firma: se corrige la propietaria una vez.
+  if (!e.duenasOk) {
+    for (const c of e.contratos || []) if (c.formato === "notario") c.propietaria = ((e.locales || []).find(l => l.id === c.localId) || {}).plazaId === "TES" ? a.arrendador : "Alicia Soto Trujillo";
+    for (const k of ["bancoTitular", "banco", "bancoCuenta", "bancoClabe"]) delete a[k];
+    e.duenasOk = true;
+  }
   // «Fiador» pasa a «obligado solidario» también en los textos ya guardados en el aparato (Sandra, 8 dic 2026). En los pagarés sigue «aval».
   if (!e.sinFiador) {
     const cambia = t => String(t || "").replace(/LA PARTE FIADORA/g, "LA PARTE OBLIGADA SOLIDARIA").replace(/Fiador solidario/g, "Obligado solidario").replace(/fiador solidario/g, "obligado solidario")
@@ -701,7 +707,7 @@ function pdf(titulo, texto, nombreArchivo) {
 }
 function llenar(plantilla, datos) {
   // Lo que falta se deja en blanco para llenarlo a mano; {INTERES} e {IVA} son opcionales.
-  return plantilla.replace(/\{([A-Z_]+)\}/g, (m, k) => (datos[k] !== undefined && datos[k] !== "" ? datos[k] : k === "INTERES" || k === "IVA" ? "" : "________________"));
+  return plantilla.replace(/\{([A-Z_]+)\}/g, (m, k) => (datos[k] !== undefined && datos[k] !== "" ? datos[k] : ["INTERES", "IVA", "NIVEL_LOCAL", "PIE_TITULO", "PIE_TEXTO"].includes(k) ? "" : "________________"));
 }
 // Quién renta: la propietaria del contrato. Si no es Sandra, va «representada por» ella (poder notarial).
 const propietariaDe = c => (c.propietaria || "").trim() || E.ajustes.arrendador;
@@ -731,10 +737,25 @@ function datosContrato(c) {
 }
 // Los inquilinos nuevos y las renovaciones usan el contrato del notario; los de antes conservan el suyo (Sergio, 22 dic 2026).
 const esNotario = c => c.formato === "notario";
+// Tesoro es de Sandra; los demás locales, de Alicia. Cada una firma los suyos (notario, 22 dic 2026).
+const duenaDe = localId => ((local(localId) || {}).plazaId === "TES" ? E.ajustes.arrendador : "Alicia Soto Trujillo");
+// Nivel como se dice en el contrato; si no está capturado, no se menciona.
+const NIVEL_CONTRATO = { "Planta baja": " a pie de calle", "1er nivel": " en segundo nivel", "2do nivel": " en tercer nivel", "3er nivel": " en cuarto nivel" };
+// Limpia lo capturado para que el contrato no repita palabras que ya trae su texto («local comercial», «Banco», «m²», «Jalisco», puntos).
+const sinPunto = t => String(t || "").replace(/\s+/g, " ").trim().replace(/[\s.,;]+$/, "");
+function direccionNotario(l) {
+  if ((l.direccion || "").trim()) return sinPunto(l.direccion).replace(/^(el\s+)?local(\s+comercial)?\s+(?=ubicado|marcado)/i, "").replace(/^ubicado\s+en\s+/i, "").replace(/^marcado\s+con\s+el\s+/i, "").replace(/^(el\s+)?local\s+comercial\s+/i, "local ").toUpperCase();
+  const d = sinPunto(plaza(l.plazaId).direccion), base = (String(l.numero).match(/^\d+/) || [""])[0], re = new RegExp("(^|\\s)" + base + "(?=,|$)");
+  // Si la calle ya trae el número (2846), se pone una sola vez con el del local (2846-1).
+  const pre = /^local$/i.test(sinPunto(l.numero)) ? "" : (/^local\b/i.test(l.numero) ? "" : "Local ") + sinPunto(l.numero) + ", ";
+  return (base && re.test(d) ? d.replace(re, "$1" + l.numero) : pre + d).replace(/\bJal$/i, "Jalisco").toUpperCase();
+}
 function datosNotario(c) {
-  const a = E.ajustes, f = aFecha(c.firma || hoyISO()), l = local(c.localId), pr = propietariaDe(c).toUpperCase(), rep = a.arrendador.toUpperCase();
-  return { ...datosContrato(c), ARRENDADOR: pr === rep ? pr + ", por su propio derecho" : arrendadoraTexto(c), F_DIA: f.getDate(), F_MES: MESES[f.getMonth()], F_ANO: f.getFullYear(), SUPERFICIE: l.m2 || "",
-    BANCO_TITULAR: a.bancoTitular || "", BANCO: a.banco || "", BANCO_CUENTA: a.bancoCuenta || "", BANCO_CLABE: a.bancoClabe || "" };
+  const a = E.ajustes, f = aFecha(c.firma || hoyISO()), l = local(c.localId), pr = propietariaDe(c).toUpperCase(), nivel = NIVEL_CONTRATO[l.nivel] || "", calle = l.nivel === "Planta baja";
+  const d = datosContrato(c), may = t => sinPunto(t).toUpperCase();
+  return { ...d, CIUDAD: sinPunto(a.ciudadFirma).replace(/,\s*jal(isco)?$/i, ""), INQUILINO: may(d.INQUILINO), FIADOR: may(d.FIADOR), INQ_DOMICILIO: may(d.INQ_DOMICILIO), FIA_DOMICILIO: may(d.FIA_DOMICILIO), DOM_ARRENDADORA: may(d.DOM_ARRENDADORA),
+    LOCAL_DESCRIPCION: direccionNotario(l), GIRO: sinPunto(d.GIRO), ARRENDADOR: pr + ", por su propio derecho", PROPIETARIA: pr, FIRMA_ARRENDADOR: pr,
+    NIVEL_LOCAL: nivel, PIE_TITULO: calle ? " (PIE DE CALLE)" : "", PIE_TEXTO: calle ? "al tratarse de un local a pie de calle, " : "", CLAVE_INQUILINO: may(c.inquilino.clave), CLAVE_OBLIGADO: may(c.fiador.clave), F_DIA: f.getDate(), F_MES: MESES[f.getMonth()], F_ANO: f.getFullYear(), SUPERFICIE: String(l.m2 || "").replace(/\s*(m2|m²|mts?2?|metros.*)\.?$/i, "").trim() };
 }
 // Avisa si los datos no cuadran con el texto fijo del notario.
 function avisoNotario(c) {
@@ -760,7 +781,7 @@ function notarioPDF(c, nombreArchivo) {
       const ls = cs.map((t, i) => doc.splitTextToSize(t || " ", an[i] * W - 10)), h = Math.max(...ls.map(x => x.length)) * 11 + 9; cabe(h);
       let x = M; doc.setDrawColor(150, 150, 150); doc.setLineWidth(0.6); ls.forEach((t, i) => { doc.rect(x, y - 10, an[i] * W, h); doc.text(t, x + 5, y + 2); x += an[i] * W; }); y += h;
     } else if (r.startsWith("@FIRMAS ")) {
-      const t = r.slice(8).split("|"), col = (W - 24) / 2, d = datosContrato(c); cabe(250); y += 14;
+      const t = r.slice(8).split("|"), col = (W - 24) / 2, d = datosNotario(c); cabe(250); y += 14;
       const firma = (x, y0, tit, nom) => { letra(true, 9.5); doc.text(tit, x, y0); doc.setDrawColor(60, 60, 60); doc.line(x, y0 + 46, x + col, y0 + 46); letra(false, 9); doc.text(doc.splitTextToSize(nom, col), x, y0 + 58); };
       firma(M, y, t[0], d.FIRMA_ARRENDADOR.replace("\n", " ")); firma(M + col + 24, y, t[1], d.INQUILINO); y += 100;
       firma(M, y, t[2], d.FIADOR); firma(M + col + 24, y, "TESTIGOS", "Testigo 1:"); firma(M + col + 24, y + 52, "", "Testigo 2:"); y += 130;
@@ -814,7 +835,7 @@ function pagaresPDF(c) {
     if (!nt) doc.text(`Renta de ${nombreMes(vence.slice(0, 7))} · Local ${l.numero}`, x + BW - 26, y + 81, { align: "right" });
     // Texto
     doc.setFont("helvetica", "normal"); doc.setFontSize(9.5);
-    const cuerpo = nt ? `Debo y pagaré incondicionalmente por este PAGARÉ a la orden de ${propietariaDe(c).toUpperCase()}, en su domicilio ubicado en ${domicilioPropietaria(propietariaDe(c)).toUpperCase() || "________________________________"}, precisamente el día 5 (cinco) de ${nombreMes(vence.slice(0, 7)).replace(" ", " de ")}, la cantidad de: ${montoTxt}. Valor recibido a mi entera satisfacción. Este pagaré forma parte de una serie numerada del 1 al 11 y todos están sujetos a la condición de que, al no pagarse cualquiera de ellos a su vencimiento, serán exigibles todos los que le sigan en número, además de los ya vencidos. Desde la fecha de vencimiento de este documento hasta el día de su liquidación total, causará intereses moratorios al tipo del 5% (cinco por ciento) mensual, pagadero en esta ciudad juntamente con el principal, sometiéndose las partes expresamente a la jurisdicción de los Tribunales competentes del Primer Partido Judicial del Estado de Jalisco.` : `Debo y pagaré incondicionalmente por este pagaré a la orden de ${a.arrendador.toUpperCase()}, en ${ciudad}, JALISCO, el día ${fechaPagare(vence)}, la cantidad de ${montoTxt}, valor recibido a mi entera satisfacción por concepto de renta del local ${l.numero} de ${plaza(l.plazaId).nombre}, ${plaza(l.plazaId).direccion.replace(/\.+\s*$/, "")}. Este pagaré forma parte de una serie numerada del 1 al ${N} y todos están sujetos a la condición de que, al no pagarse cualquiera de ellos a su vencimiento, serán exigibles todos los que le sigan en número, además de los ya vencidos.${a.interesPagare ? ` Causará intereses moratorios del ${a.interesPagare}% mensual desde su vencimiento hasta su liquidación.` : ""}`;
+    const cuerpo = nt ? `Debo y pagaré incondicionalmente por este PAGARÉ a la orden de ${a.arrendador.toUpperCase()}, en su domicilio ubicado en ${sinPunto(domicilioPropietaria(a.arrendador)).toUpperCase() || "________________________________"}, precisamente el día 5 (cinco) de ${nombreMes(vence.slice(0, 7)).replace(" ", " de ")}, la cantidad de: ${montoTxt}. Valor recibido a mi entera satisfacción. Este pagaré forma parte de una serie numerada del 1 al 11 y todos están sujetos a la condición de que, al no pagarse cualquiera de ellos a su vencimiento, serán exigibles todos los que le sigan en número, además de los ya vencidos. Desde la fecha de vencimiento de este documento hasta el día de su liquidación total, causará intereses moratorios al tipo del 5% (cinco por ciento) mensual, pagadero en esta ciudad juntamente con el principal, sometiéndose las partes expresamente a la jurisdicción de los Tribunales competentes del Primer Partido Judicial del Estado de Jalisco.` : `Debo y pagaré incondicionalmente por este pagaré a la orden de ${a.arrendador.toUpperCase()}, en ${ciudad}, JALISCO, el día ${fechaPagare(vence)}, la cantidad de ${montoTxt}, valor recibido a mi entera satisfacción por concepto de renta del local ${l.numero} de ${plaza(l.plazaId).nombre}, ${plaza(l.plazaId).direccion.replace(/\.+\s*$/, "")}. Este pagaré forma parte de una serie numerada del 1 al ${N} y todos están sujetos a la condición de que, al no pagarse cualquiera de ellos a su vencimiento, serán exigibles todos los que le sigan en número, además de los ya vencidos.${a.interesPagare ? ` Causará intereses moratorios del ${a.interesPagare}% mensual desde su vencimiento hasta su liquidación.` : ""}`;
     const ls = doc.splitTextToSize(cuerpo, BW - 32); doc.text(ls, x + 16, y + 106, { lineHeightFactor: 1.35 });
     // Firmas
     if (nt) { doc.setFontSize(8); doc.text(doc.splitTextToSize("Me constituyo en AVAL del suscriptor, obligándome solidariamente al pago total de este pagaré y sus intereses moratorios.", (BW - 48) / 2), x + 32 + (BW - 48) / 2, y + BH - 108); }
@@ -1359,6 +1380,8 @@ function registrarPago(cid, mes) {
   $("#f").onsubmit = async ev => {
     ev.preventDefault();
     const d = Object.fromEntries(new FormData(ev.target));
+    // Que no quede el mismo pago dos veces.
+    if (E.pagos.some(x => x.contratoId === cid && x.mes === d.mes && Number(x.monto) === Number(d.monto) && x.fecha === d.fecha) && !confirm(`Ya hay un pago igual de ${c.inquilino.nombre}: ${pesos(d.monto)} de ${nombreMes(d.mes)}, el mismo día. ¿Registrar otro?`)) return;
     const p = { id: "P" + uid(), contratoId: cid, mes: d.mes, monto: Number(d.monto), fecha: d.fecha, forma: d.forma, nota: d.nota, foto };
     E.pagos.push(p);
     await guardar();
@@ -1436,6 +1459,7 @@ function vRentar(id, existente) {
       <label>Correo<input name="i_correo" type="email" value="${esc(b.inquilino.correo)}"></label>
       <label>Domicilio<input name="i_domicilio" value="${esc(b.inquilino.domicilio)}"></label>
       <label>CURP<input name="i_curp" value="${esc(b.inquilino.curp)}"></label>
+      <label>Clave de elector (INE)<input name="i_clave" maxlength="18" autocapitalize="characters" value="${esc(b.inquilino.clave || "")}"></label>
       <label>RFC (si pide factura)<input name="i_rfc" value="${esc(b.inquilino.rfc)}"></label>
       <label>Tipo<select name="i_tipo">${["Persona física", "Empresa (persona moral)"].map(o => `<option ${o === b.inquilino.tipo ? "selected" : ""}>${o}</option>`).join("")}</select></label>
       <label>Giro del negocio<input name="giro" value="${esc(b.giro)}"></label>
@@ -1444,6 +1468,7 @@ function vRentar(id, existente) {
       <label>Teléfono<input name="f_tel" type="tel" inputmode="tel" value="${esc(b.fiador.tel)}"></label>
       <label>Domicilio<input name="f_domicilio" value="${esc(b.fiador.domicilio)}"></label>
       <label>CURP<input name="f_curp" value="${esc(b.fiador.curp)}"></label>
+      <label>Clave de elector (INE)<input name="f_clave" maxlength="18" autocapitalize="characters" value="${esc(b.fiador.clave || "")}"></label>
       <div class="sub">Condiciones</div>
       <label>Renta mensual<input name="renta" type="number" inputmode="decimal" step="any" value="${b.renta}" required></label>
       <label>Depósito<input name="deposito" type="number" inputmode="decimal" step="any" value="${b.deposito}" placeholder="${existente ? "Igual a la renta" : "2 meses de renta"}"></label>
@@ -1464,7 +1489,7 @@ function vRentar(id, existente) {
     b.fin = finContrato(b.inicio, b.meses);
     // Propietaria: la del último contrato de este local; si no hay, Sandra.
     const ant = E.contratos.filter(x => x.localId === id).pop();
-    b.propietaria = (ant && ant.propietaria) || E.ajustes.arrendador;
+    b.propietaria = existente ? (ant && ant.propietaria) || E.ajustes.arrendador : duenaDe(id);
     const { existente: _, ...c } = b;
     E.contratos.push(c);
     const l2 = local(id); l2.estado = "rentado"; l2.giro = b.giro;
@@ -1480,8 +1505,8 @@ function vRentar(id, existente) {
 function leerBorrador() {
   const d = Object.fromEntries(new FormData($("#fr")));
   const b = borrador;
-  for (const k of ["nombre", "tel", "correo", "domicilio", "curp", "rfc", "tipo"]) if (d["i_" + k] !== undefined) b.inquilino[k] = d["i_" + k].trim();
-  for (const k of ["nombre", "tel", "domicilio", "curp"]) b.fiador[k] = (d["f_" + k] || "").trim();
+  for (const k of ["nombre", "tel", "correo", "domicilio", "curp", "clave", "rfc", "tipo"]) if (d["i_" + k] !== undefined) b.inquilino[k] = d["i_" + k].trim();
+  for (const k of ["nombre", "tel", "domicilio", "curp", "clave"]) b.fiador[k] = (d["f_" + k] || "").trim();
   Object.assign(b, { giro: d.giro, renta: Number(d.renta) || "", deposito: Number(d.deposito) || "", diaPago: Number(d.diaPago) || 1, inicio: d.inicio, meses: Number(d.meses) || 12, cobrarDesde: d.cobrarDesde });
 }
 async function fotoINEBorrador(k, lado) {
@@ -1801,9 +1826,9 @@ function editarContrato(cid) {
   const c = E.contratos.find(x => x.id === cid);
   const v = { ...Object.fromEntries(Object.entries(c.inquilino).map(([k, x]) => ["i_" + k, x])), ...Object.fromEntries(Object.entries(c.fiador).map(([k, x]) => ["f_" + k, x])), ...c };
   formulario("Editar datos", [
-    ["i_nombre", "Inquilino"], ["i_tel", "Teléfono", "tel"], ["i_correo", "Correo", "email"], ["i_domicilio", "Domicilio"], ["i_curp", "CURP"], ["i_rfc", "RFC"],
+    ["i_nombre", "Inquilino"], ["i_tel", "Teléfono", "tel"], ["i_correo", "Correo", "email"], ["i_domicilio", "Domicilio"], ["i_curp", "CURP"], ["i_clave", "Clave de elector (INE)"], ["i_rfc", "RFC"],
     ["i_tipo", "Tipo", "select", ["Persona física", "Empresa (persona moral)"]], ["giro", "Giro"],
-    ["f_nombre", "Obligado solidario"], ["f_tel", "Tel. obligado solidario", "tel"], ["f_domicilio", "Domicilio obligado solidario"], ["f_curp", "CURP obligado solidario"],
+    ["f_nombre", "Obligado solidario"], ["f_tel", "Tel. obligado solidario", "tel"], ["f_domicilio", "Domicilio obligado solidario"], ["f_curp", "CURP obligado solidario"], ["f_clave", "Clave de elector obligado solidario"],
     ["renta", "Renta mensual", "number"], ["deposito", "Depósito", "number"], ["diaPago", "Día de pago", "number"],
     ["inicio", "Inicio del contrato", "date"], ["meses", "Duración (meses)", "number"], ["fin", "Fin (como dice el contrato)", "date"], ["cobrarDesde", "Cobrar desde", "month"],
     ["propietaria", "Propietaria (arrendadora en el contrato)"], ["iva", "¿La renta es más IVA?", "select", ["No", "Sí"]],
@@ -1875,7 +1900,7 @@ function renovar(cid) {
   formulario("Renovar contrato", [["renta", "Renta nueva", "number"], ["inicio", "Inicio del nuevo contrato", "date"], ["meses", "Duración (meses)", "number"], ["deposito", `Depósito total (vacío = 2 meses; ya dejó ${pesos(c.deposito)})`, "number"]],
     { renta: rentaRenovar(c), inicio: sumarDias(fin, 1), meses: 12, deposito: "" }, d => {
       c.terminado = sumarDias(d.inicio, -1);
-      const n = { ...structuredClone(c), id: "C" + uid(), terminado: undefined, formato: "notario", renta: d.renta, deposito: d.deposito || 2 * d.renta, inicio: d.inicio, meses: d.meses, fin: finContrato(d.inicio, d.meses), cobrarDesde: d.inicio.slice(0, 7), firma: hoyISO() }; n.depositoRecibido = c.deposito; n.depositoDescuentos = ""; n.depositoNota = ""; delete n.rentaRenovacion;
+      const n = { ...structuredClone(c), id: "C" + uid(), terminado: undefined, formato: "notario", propietaria: duenaDe(c.localId), renta: d.renta, deposito: d.deposito || 2 * d.renta, inicio: d.inicio, meses: d.meses, fin: finContrato(d.inicio, d.meses), cobrarDesde: d.inicio.slice(0, 7), firma: hoyISO() }; n.depositoRecibido = c.deposito; n.depositoDescuentos = ""; n.depositoNota = ""; delete n.rentaRenovacion;
       // Documentos de identidad siguen; contrato y pagarés se firman de nuevo.
       n.docs = n.docs || {};
       for (const k of ["pagRenta", "pagDep", "contrato"]) delete n.docs[k];
@@ -3082,11 +3107,6 @@ function vAjustes() {
     <label>Duración normal del contrato (meses)<input name="mesesContrato" type="number" inputmode="numeric" value="${esc(a.mesesContrato)}"></label>
     <label>Interés moratorio en pagarés (% mensual, vacío = sin interés)<input name="interesPagare" type="number" inputmode="decimal" step="any" value="${esc(a.interesPagare)}"></label>
     <label>Mensaje de requisitos (WhatsApp)<textarea name="textoRequisitos" rows="6">${esc(a.textoRequisitos)}</textarea></label>
-    <div class="sub">Cuenta para transferencias (sale en el contrato nuevo)</div>
-    <label>Titular<input name="bancoTitular" value="${esc(a.bancoTitular || "")}"></label>
-    <label>Banco<input name="banco" value="${esc(a.banco || "")}"></label>
-    <label>Cuenta<input name="bancoCuenta" inputmode="numeric" value="${esc(a.bancoCuenta || "")}"></label>
-    <label>CLABE<input name="bancoClabe" inputmode="numeric" maxlength="18" value="${esc(a.bancoClabe || "")}"></label>
     <label>Contrato anterior (inquilinos de antes) <small>Campos: {ARRENDADOR} {INQUILINO} {FIADOR} {LOCAL_DESCRIPCION} {GIRO} {RENTA} {RENTA_LETRA} {IVA} {DEPOSITO} {DIA_PAGO_TEXTO} {DURACION} {INICIO} {FIN}…</small><textarea name="plantillaContrato" rows="10">${esc(a.plantillaContrato)}</textarea></label>
     <label>Pagaré modelo<textarea name="plantillaPagare" rows="8">${esc(a.plantillaPagare)}</textarea></label>
     <button class="btn">Guardar ajustes</button></form>`, "#/mas");
@@ -3741,10 +3761,15 @@ function activarActualizador() {
   }).catch(() => {});
 }
 
+// Doble toque en Guardar: solo cuenta el primero (evita datos repetidos).
+document.addEventListener("submit", e => {
+  if (e.target.dataset.va) { e.preventDefault(); e.stopImmediatePropagation(); return; }
+  e.target.dataset.va = "1"; setTimeout(() => { delete e.target.dataset.va; }, 900);
+}, true);
 // Jalar hacia abajo desde arriba = buscar versión nueva y recargar. Sergio, 30 nov 2026.
 (function jalarParaActualizar() {
   let y0 = null, dy = 0, ocupado = false;
-  const libre = () => !ocupado && !document.documentElement.classList.contains("con-hoja") && window.scrollY <= 0 && !/INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName || "");
+  const libre = () => !ocupado && !document.querySelector("#main form") /* no perder lo que se está capturando */ && !document.documentElement.classList.contains("con-hoja") && window.scrollY <= 0 && !/INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName || "");
   document.addEventListener("touchstart", e => { y0 = e.touches.length === 1 && libre() ? e.touches[0].clientY : null; dy = 0; }, { passive: true });
   document.addEventListener("touchmove", e => { if (y0 !== null) dy = e.touches[0].clientY - y0; }, { passive: true });
   document.addEventListener("touchend", async () => {
