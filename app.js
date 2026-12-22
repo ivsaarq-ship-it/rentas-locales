@@ -240,7 +240,8 @@ function fechaCargo(c, mes) {
 }
 function cargo(c, mes) {
   const fecha = fechaCargo(c, mes);
-  const limite = sumarHabiles(fecha, Number(E.ajustes.gracia) || 0);
+  // Contrato del notario: se paga del 1 al 5; antes de eso no hay atraso.
+  const limite = c.formato === "notario" ? (fecha > mes + "-05" ? fecha : mes + "-05") : sumarHabiles(fecha, Number(E.ajustes.gracia) || 0);
   const pagos = E.pagos.filter(p => p.contratoId === c.id && p.mes === mes);
   const pagado = pagos.reduce((s, p) => s + Number(p.monto || 0), 0);
   const hoy = hoyISO();
@@ -728,9 +729,56 @@ function datosContrato(c) {
     DIA_PAGO: c.diaPago, GRACIA: a.gracia, MESES: c.meses, INICIO: fechaLarga(c.inicio).toUpperCase(), FIN: fechaLarga(finC(c)).toUpperCase(), AVISO: a.avisoRenovacion,
   };
 }
+// Los inquilinos nuevos y las renovaciones usan el contrato del notario; los de antes conservan el suyo (Sergio, 22 dic 2026).
+const esNotario = c => c.formato === "notario";
+function datosNotario(c) {
+  const a = E.ajustes, f = aFecha(c.firma || hoyISO()), l = local(c.localId), pr = propietariaDe(c).toUpperCase(), rep = a.arrendador.toUpperCase();
+  return { ...datosContrato(c), ARRENDADOR: pr === rep ? pr + ", por su propio derecho" : arrendadoraTexto(c), F_DIA: f.getDate(), F_MES: MESES[f.getMonth()], F_ANO: f.getFullYear(), SUPERFICIE: l.m2 || "",
+    BANCO_TITULAR: a.bancoTitular || "", BANCO: a.banco || "", BANCO_CUENTA: a.bancoCuenta || "", BANCO_CLABE: a.bancoClabe || "" };
+}
+// Avisa si los datos no cuadran con el texto fijo del notario.
+function avisoNotario(c) {
+  if (!esNotario(c)) return true;
+  const no = [Number(c.meses) !== 12 && `es de 1 año y este es de ${c.meses} meses`, Number(c.deposito) !== 2 * Number(c.renta) && `pide 2 meses de depósito (${pesos(2 * c.renta)}) y tienes ${pesos(c.deposito)}`,
+    /moral/.test(c.inquilino.tipo || "") && "es para personas físicas y este inquilino es empresa"].filter(Boolean);
+  return !no.length || confirm(`El contrato del notario ${no.join("; ")}.\n\n¿Generarlo de todos modos?`);
+}
+function notarioPDF(c, nombreArchivo) {
+  if (!window.jspdf) { alert("Para hacer PDF necesitas internet la primera vez."); return null; }
+  const doc = new window.jspdf.jsPDF({ unit: "pt", format: "letter" }), M = 56, PW = doc.internal.pageSize.getWidth(), W = PW - 2 * M, FIN = doc.internal.pageSize.getHeight() - M;
+  let y = M;
+  const cabe = h => { if (y + h > FIN) { doc.addPage(); y = M; } };
+  const letra = (n, t) => { doc.setFont("helvetica", n ? "bold" : "normal"); doc.setFontSize(t); };
+  const parrafo = (t, x = M) => { letra(false, 10); const ls = doc.splitTextToSize(t, W - (x - M)); ls.forEach(l => { cabe(13.5); doc.text(l, x, y); y += 13.5; }); y += 5; };
+  const TIT = /^((?:PRIMERA|SEGUNDA|TERCERA|CUARTA|QUINTA|SEXTA|SÉPTIMA|OCTAVA|NOVENA|DÉCIMA)[A-ZÁÉÍÓÚ ]*\. [A-ZÁÉÍÓÚÑ,() ]+\.)\s*(.*)$/;
+  const renglones = llenar(PLANTILLA_NOTARIO, datosNotario(c)).split("\n");
+  for (const [i, r] of renglones.entries()) {
+    if ((renglones[i + 1] || "").startsWith("@FIRMAS")) cabe(300); // las firmas nunca van solas en una hoja
+    if (r === "@HOJA") { doc.addPage(); y = M; }
+    else if (r.startsWith("@FILA ")) {
+      const cs = r.slice(6).split("|"), an = [0.42, 0.13, 0.45], cab = cs[0].startsWith("Elemento"); letra(cab, 9);
+      const ls = cs.map((t, i) => doc.splitTextToSize(t || " ", an[i] * W - 10)), h = Math.max(...ls.map(x => x.length)) * 11 + 9; cabe(h);
+      let x = M; doc.setDrawColor(150, 150, 150); doc.setLineWidth(0.6); ls.forEach((t, i) => { doc.rect(x, y - 10, an[i] * W, h); doc.text(t, x + 5, y + 2); x += an[i] * W; }); y += h;
+    } else if (r.startsWith("@FIRMAS ")) {
+      const t = r.slice(8).split("|"), col = (W - 24) / 2, d = datosContrato(c); cabe(250); y += 14;
+      const firma = (x, y0, tit, nom) => { letra(true, 9.5); doc.text(tit, x, y0); doc.setDrawColor(60, 60, 60); doc.line(x, y0 + 46, x + col, y0 + 46); letra(false, 9); doc.text(doc.splitTextToSize(nom, col), x, y0 + 58); };
+      firma(M, y, t[0], d.FIRMA_ARRENDADOR.replace("\n", " ")); firma(M + col + 24, y, t[1], d.INQUILINO); y += 100;
+      firma(M, y, t[2], d.FIADOR); firma(M + col + 24, y, "TESTIGOS", "Testigo 1:"); firma(M + col + 24, y + 52, "", "Testigo 2:"); y += 130;
+    } else if (r.startsWith("# ")) { cabe(90); y += 6; letra(true, 12); doc.text(r.slice(2), PW / 2, y, { align: "center" }); y += 20; }
+    else if (r.startsWith("## ")) { cabe(34); y += 8; letra(true, 10.5); doc.text(r.slice(3), M, y); y += 16; }
+    else if (r.startsWith("- ")) { cabe(14); letra(false, 10); doc.text("•", M + 6, y); parrafo(r.slice(2), M + 18); }
+    else {
+      const t = r.match(TIT);
+      if (t) { letra(true, 10); const ls = doc.splitTextToSize(t[1], W); cabe(ls.length * 13.5 + 28); doc.text(ls, M, y); y += ls.length * 13.5; if (t[2]) parrafo(t[2]); } else parrafo(r, /^[a-d]\) /.test(r) ? M + 12 : M);
+    }
+  }
+  return new File([doc.output("blob")], nombreArchivo, { type: "application/pdf" });
+}
+const contratoPDF = c => { const n = `Contrato ${nombreLocal(local(c.localId))}.pdf`; return esNotario(c) ? notarioPDF(c, n) : pdf("", llenar(E.ajustes.plantillaContrato, datosContrato(c)), n); };
 function compartirContrato(id) {
   const c = E.contratos.find(x => x.id === id);
-  const f = pdf("", llenar(E.ajustes.plantillaContrato, datosContrato(c)), `Contrato ${nombreLocal(local(c.localId))}.pdf`);
+  if (!avisoNotario(c)) return;
+  const f = contratoPDF(c);
   if (f) compartirArchivo(f, "Contrato");
 }
 // 11 pagarés de renta, del 2.º mes en adelante (el primer mes y el depósito se pagan al firmar). Sergio, 27 nov 2026.
@@ -738,17 +786,18 @@ const MESES_MAY = MESES.map(m => m.toUpperCase());
 const fechaPagare = f => { const d = aFecha(f); return `${String(d.getDate()).padStart(2, "0")} DE ${MESES_MAY[d.getMonth()]} DE ${d.getFullYear()}`; };
 function pagaresPDF(c) {
   if (!window.jspdf) { alert("Para hacer PDF necesitas internet la primera vez."); return null; }
-  const l = local(c.localId), a = E.ajustes, N = 11;
+  const l = local(c.localId), a = E.ajustes, N = 11, nt = esNotario(c);
   const doc = new window.jspdf.jsPDF({ unit: "pt", format: "letter" });
   const PW = doc.internal.pageSize.getWidth(), PH = doc.internal.pageSize.getHeight(), M = 32, BW = PW - 2 * M, BH = (PH - 2 * M - 24) / 2;
-  const MOR = [91, 63, 160], CIELO = [207, 232, 250], GRIS = [90, 90, 90];
+  const MOR = nt ? [74, 17, 103] : [91, 63, 160], CIELO = nt ? [201, 242, 225] : [207, 232, 250], GRIS = [90, 90, 90];
   const ciudad = (a.ciudadFirma || "San Pedro Tlaquepaque").toUpperCase(), monto = Number(c.renta) || 0;
   const montoTxt = `${pesos(monto)}.00 (${letras(monto).toUpperCase()})`;
   for (let k = 1; k <= N; k++) {
     const pos = (k - 1) % 2;
     if (k > 1 && pos === 0) doc.addPage();
     const x = M, y = M + pos * (BH + 24);
-    const vence = sumarMesesFecha(c.inicio, k), firma = sumarMesesFecha(c.inicio, k - 1);
+    // Notario: vencen el día 5 y los 11 llevan la fecha de firma del contrato.
+    const vence = nt ? sumarMeses(c.inicio.slice(0, 7), k) + "-05" : sumarMesesFecha(c.inicio, k), firma = nt ? c.firma || c.inicio : sumarMesesFecha(c.inicio, k - 1);
     // Marco y banda de color
     doc.setDrawColor(...MOR); doc.setLineWidth(1.4); doc.roundedRect(x, y, BW, BH, 10, 10);
     doc.setFillColor(...MOR); doc.roundedRect(x, y, BW, 40, 10, 10, "F"); doc.rect(x, y + 20, BW, 20, "F");
@@ -762,23 +811,25 @@ function pagaresPDF(c) {
     doc.setFillColor(...CIELO); doc.roundedRect(x + 16, y + 66, BW - 32, 22, 5, 5, "F");
     doc.setFont("helvetica", "bold"); doc.setFontSize(10.5);
     doc.text(`Vence el ${fechaPagare(vence)}`, x + 26, y + 81);
-    doc.text(`Renta de ${nombreMes(vence.slice(0, 7))} · Local ${l.numero}`, x + BW - 26, y + 81, { align: "right" });
+    if (!nt) doc.text(`Renta de ${nombreMes(vence.slice(0, 7))} · Local ${l.numero}`, x + BW - 26, y + 81, { align: "right" });
     // Texto
     doc.setFont("helvetica", "normal"); doc.setFontSize(9.5);
-    const cuerpo = `Debo y pagaré incondicionalmente por este pagaré a la orden de ${a.arrendador.toUpperCase()}, en ${ciudad}, JALISCO, el día ${fechaPagare(vence)}, la cantidad de ${montoTxt}, valor recibido a mi entera satisfacción por concepto de renta del local ${l.numero} de ${plaza(l.plazaId).nombre}, ${plaza(l.plazaId).direccion.replace(/\.+\s*$/, "")}. Este pagaré forma parte de una serie numerada del 1 al ${N} y todos están sujetos a la condición de que, al no pagarse cualquiera de ellos a su vencimiento, serán exigibles todos los que le sigan en número, además de los ya vencidos.${a.interesPagare ? ` Causará intereses moratorios del ${a.interesPagare}% mensual desde su vencimiento hasta su liquidación.` : ""}`;
+    const cuerpo = nt ? `Debo y pagaré incondicionalmente por este PAGARÉ a la orden de ${propietariaDe(c).toUpperCase()}, en su domicilio ubicado en ${domicilioPropietaria(propietariaDe(c)).toUpperCase() || "________________________________"}, precisamente el día 5 (cinco) de ${nombreMes(vence.slice(0, 7)).replace(" ", " de ")}, la cantidad de: ${montoTxt}. Valor recibido a mi entera satisfacción. Este pagaré forma parte de una serie numerada del 1 al 11 y todos están sujetos a la condición de que, al no pagarse cualquiera de ellos a su vencimiento, serán exigibles todos los que le sigan en número, además de los ya vencidos. Desde la fecha de vencimiento de este documento hasta el día de su liquidación total, causará intereses moratorios al tipo del 5% (cinco por ciento) mensual, pagadero en esta ciudad juntamente con el principal, sometiéndose las partes expresamente a la jurisdicción de los Tribunales competentes del Primer Partido Judicial del Estado de Jalisco.` : `Debo y pagaré incondicionalmente por este pagaré a la orden de ${a.arrendador.toUpperCase()}, en ${ciudad}, JALISCO, el día ${fechaPagare(vence)}, la cantidad de ${montoTxt}, valor recibido a mi entera satisfacción por concepto de renta del local ${l.numero} de ${plaza(l.plazaId).nombre}, ${plaza(l.plazaId).direccion.replace(/\.+\s*$/, "")}. Este pagaré forma parte de una serie numerada del 1 al ${N} y todos están sujetos a la condición de que, al no pagarse cualquiera de ellos a su vencimiento, serán exigibles todos los que le sigan en número, además de los ya vencidos.${a.interesPagare ? ` Causará intereses moratorios del ${a.interesPagare}% mensual desde su vencimiento hasta su liquidación.` : ""}`;
     const ls = doc.splitTextToSize(cuerpo, BW - 32); doc.text(ls, x + 16, y + 106, { lineHeightFactor: 1.35 });
     // Firmas
-    const fy = y + BH - 74, col = (BW - 48) / 2;
-    const bloque = (cx, titulo, nombre, dom) => {
+    if (nt) { doc.setFontSize(8); doc.text(doc.splitTextToSize("Me constituyo en AVAL del suscriptor, obligándome solidariamente al pago total de este pagaré y sus intereses moratorios.", (BW - 48) / 2), x + 32 + (BW - 48) / 2, y + BH - 108); }
+    const fy = y + BH - (nt ? 86 : 74), col = (BW - 48) / 2;
+    const bloque = (cx, titulo, nombre, dom, tel) => {
       doc.setFont("helvetica", "bold"); doc.setFontSize(8.5); doc.setTextColor(...MOR); doc.text(titulo, cx, fy);
       doc.setTextColor(40, 40, 40); doc.setFont("helvetica", "normal");
       doc.text(doc.splitTextToSize(`Nombre: ${(nombre || "").toUpperCase()}`, col), cx, fy + 12);
       doc.text(doc.splitTextToSize(`Domicilio: ${(dom || "").toUpperCase()}`, col).slice(0, 2), cx, fy + 23);
-      doc.setDrawColor(...GRIS); doc.setLineWidth(0.6); doc.line(cx, fy + 54, cx + col, fy + 54);
-      doc.setFontSize(8); doc.setTextColor(...GRIS); doc.text("Firma", cx + col / 2, fy + 64, { align: "center" });
+      const s = nt ? 14 : 0; if (nt) doc.text(`Teléfono: ${tel || ""}`, cx, fy + 43);
+      doc.setDrawColor(...GRIS); doc.setLineWidth(0.6); doc.line(cx, fy + 54 + s, cx + col, fy + 54 + s);
+      doc.setFontSize(8); doc.setTextColor(...GRIS); doc.text("Firma", cx + col / 2, fy + 63 + s + (nt ? 0 : 1), { align: "center" });
     };
-    bloque(x + 16, "SUSCRIPTOR", c.inquilino.nombre, c.inquilino.domicilio);
-    bloque(x + 32 + col, "AVAL", c.fiador.nombre, c.fiador.domicilio);
+    bloque(x + 16, "SUSCRIPTOR", c.inquilino.nombre, c.inquilino.domicilio, c.inquilino.tel);
+    bloque(x + 32 + col, "AVAL", c.fiador.nombre, c.fiador.domicilio, c.fiador.tel);
     // Línea para cortar
     if (pos === 0 && k < N) { doc.setDrawColor(170, 170, 170); doc.setLineDashPattern([4, 4], 0); doc.line(M, y + BH + 12, PW - M, y + BH + 12); doc.setLineDashPattern([], 0); doc.setFontSize(7); doc.setTextColor(150, 150, 150); doc.text("cortar aquí", PW / 2, y + BH + 9, { align: "center" }); }
   }
@@ -792,6 +843,7 @@ function sumarMesesFecha(f, n) {
 }
 function compartirPagares(id) {
   const c = E.contratos.find(x => x.id === id);
+  if (esNotario(c) && Number(c.meses) !== 12 && !avisoNotario(c)) return;
   const f = pagaresPDF(c);
   if (f) compartirArchivo(f, "Pagarés");
 }
@@ -885,8 +937,8 @@ const porRecordar = mes => sinPagar(mes).filter(x => !((E.recordados || {})[mes]
 function mensajeRecordatorio(c, mes) {
   const x = cargo(c, mes), l = local(c.localId), hola = `Hola ${c.inquilino.nombre.split(" ")[0]}`;
   return x.estado === "Atrasado"
-    ? `${hola}. Buen día. ¿Cómo estás? Te recuerdo que la renta de ${nombreMes(mes)} del local ${l.numero} (${pesos(x.saldo)}) venció el ${fechaBonita(x.fecha)}. ¿Me confirmas tu pago, por favor? Gracias.`
-    : `${hola}. Buen día. ¿Cómo estás? Te recuerdo que tu renta de ${nombreMes(mes)} del local ${l.numero} (${pesos(x.saldo)}) vence el ${fechaBonita(x.fecha)}. Gracias.`;
+    ? `${hola}. Buen día. ¿Cómo estás? Te recuerdo que la renta de ${nombreMes(mes)} del local ${l.numero} (${pesos(x.saldo)}) venció el ${fechaBonita(esNotario(c) ? x.limite : x.fecha)}. ¿Me confirmas tu pago, por favor? Gracias.`
+    : `${hola}. Buen día. ¿Cómo estás? Te recuerdo que tu renta de ${nombreMes(mes)} del local ${l.numero} (${pesos(x.saldo)}) vence el ${fechaBonita(esNotario(c) ? x.limite : x.fecha)}. Gracias.`;
 }
 async function recordarMes(cid, mes) {
   const c = E.contratos.find(x => x.id === cid);
@@ -912,7 +964,7 @@ function vRecordatorios(arg) {
 }
 function recordatorioWA(cid, mes) {
   const c = E.contratos.find(x => x.id === cid), x = cargo(c, mes), l = local(c.localId);
-  whatsapp(c.inquilino.tel, `Hola ${c.inquilino.nombre.split(" ")[0]}. Buen día. ¿Cómo estás? Te recuerdo que la renta de ${nombreMes(mes)} del local ${l.numero} (${pesos(x.saldo)}) venció el ${fechaBonita(x.fecha)}. ¿Me confirmas tu pago, por favor? Gracias.`);
+  whatsapp(c.inquilino.tel, `Hola ${c.inquilino.nombre.split(" ")[0]}. Buen día. ¿Cómo estás? Te recuerdo que la renta de ${nombreMes(mes)} del local ${l.numero} (${pesos(x.saldo)}) venció el ${fechaBonita(esNotario(c) ? x.limite : x.fecha)}. ¿Me confirmas tu pago, por favor? Gracias.`);
 }
 
 /* ================= Hoja (ventana de abajo) y formularios ================= */
@@ -1394,7 +1446,7 @@ function vRentar(id, existente) {
       <label>CURP<input name="f_curp" value="${esc(b.fiador.curp)}"></label>
       <div class="sub">Condiciones</div>
       <label>Renta mensual<input name="renta" type="number" inputmode="decimal" step="any" value="${b.renta}" required></label>
-      <label>Depósito<input name="deposito" type="number" inputmode="decimal" step="any" value="${b.deposito}" placeholder="Igual a la renta"></label>
+      <label>Depósito<input name="deposito" type="number" inputmode="decimal" step="any" value="${b.deposito}" placeholder="${existente ? "Igual a la renta" : "2 meses de renta"}"></label>
       <label>Día de pago (1 a 31)<input name="diaPago" type="number" inputmode="numeric" min="1" max="31" value="${b.diaPago}" required></label>
       <label>Inicio del contrato<input name="inicio" type="date" value="${b.inicio}" required></label>
       <label>Duración (meses)<input name="meses" type="number" inputmode="numeric" min="1" value="${b.meses}" required></label>
@@ -1405,7 +1457,8 @@ function vRentar(id, existente) {
   $("#fr").onsubmit = async ev => {
     ev.preventDefault();
     leerBorrador();
-    if (!b.deposito) b.deposito = b.renta;
+    if (!existente) b.formato = "notario";
+    if (!b.deposito) b.deposito = existente ? b.renta : 2 * b.renta;
     b.depositoRecibido = b.deposito;
     b.firma = hoyISO();
     b.fin = finContrato(b.inicio, b.meses);
@@ -1819,10 +1872,10 @@ async function fotoLocal(id, campo) {
 function renovar(cid) {
   const c = E.contratos.find(x => x.id === cid);
   const fin = finC(c);
-  formulario("Renovar contrato", [["renta", "Renta nueva", "number"], ["inicio", "Inicio del nuevo contrato", "date"], ["meses", "Duración (meses)", "number"]],
-    { renta: rentaRenovar(c), inicio: sumarDias(fin, 1), meses: c.meses }, d => {
+  formulario("Renovar contrato", [["renta", "Renta nueva", "number"], ["inicio", "Inicio del nuevo contrato", "date"], ["meses", "Duración (meses)", "number"], ["deposito", `Depósito total (vacío = 2 meses; ya dejó ${pesos(c.deposito)})`, "number"]],
+    { renta: rentaRenovar(c), inicio: sumarDias(fin, 1), meses: 12, deposito: "" }, d => {
       c.terminado = sumarDias(d.inicio, -1);
-      const n = { ...structuredClone(c), id: "C" + uid(), terminado: undefined, renta: d.renta, deposito: c.deposito, inicio: d.inicio, meses: d.meses, fin: finContrato(d.inicio, d.meses), cobrarDesde: d.inicio.slice(0, 7), firma: hoyISO() }; n.depositoRecibido = c.deposito; n.depositoDescuentos = ""; n.depositoNota = ""; delete n.rentaRenovacion;
+      const n = { ...structuredClone(c), id: "C" + uid(), terminado: undefined, formato: "notario", renta: d.renta, deposito: d.deposito || 2 * d.renta, inicio: d.inicio, meses: d.meses, fin: finContrato(d.inicio, d.meses), cobrarDesde: d.inicio.slice(0, 7), firma: hoyISO() }; n.depositoRecibido = c.deposito; n.depositoDescuentos = ""; n.depositoNota = ""; delete n.rentaRenovacion;
       // Documentos de identidad siguen; contrato y pagarés se firman de nuevo.
       n.docs = n.docs || {};
       for (const k of ["pagRenta", "pagDep", "contrato"]) delete n.docs[k];
@@ -1876,7 +1929,7 @@ function docsLicencia(cid) {
 async function compartirPaqueteLicencia(cid) {
   const c = E.contratos.find(x => x.id === cid), l = local(c.localId);
   const archivos = [];
-  const contrato = pdf("", llenar(E.ajustes.plantillaContrato, datosContrato(c)), `Contrato ${nombreLocal(l)}.pdf`);
+  const contrato = contratoPDF(c);
   if (contrato) archivos.push(contrato);
   const grupos = [["INE propietaria", E.ajustes.inePropietaria], ["INE inquilino", c.docs?.ineInq?.fotos], ["Comprobante inquilino", c.docs?.compInq?.fotos], ["Foto local", l.fotosLicencia]];
   for (const [nombre, ids] of grupos) {
@@ -3029,7 +3082,12 @@ function vAjustes() {
     <label>Duración normal del contrato (meses)<input name="mesesContrato" type="number" inputmode="numeric" value="${esc(a.mesesContrato)}"></label>
     <label>Interés moratorio en pagarés (% mensual, vacío = sin interés)<input name="interesPagare" type="number" inputmode="decimal" step="any" value="${esc(a.interesPagare)}"></label>
     <label>Mensaje de requisitos (WhatsApp)<textarea name="textoRequisitos" rows="6">${esc(a.textoRequisitos)}</textarea></label>
-    <label>Contrato modelo <small>Campos: {ARRENDADOR} {INQUILINO} {FIADOR} {LOCAL_DESCRIPCION} {GIRO} {RENTA} {RENTA_LETRA} {IVA} {DEPOSITO} {DIA_PAGO_TEXTO} {DURACION} {INICIO} {FIN}…</small><textarea name="plantillaContrato" rows="10">${esc(a.plantillaContrato)}</textarea></label>
+    <div class="sub">Cuenta para transferencias (sale en el contrato nuevo)</div>
+    <label>Titular<input name="bancoTitular" value="${esc(a.bancoTitular || "")}"></label>
+    <label>Banco<input name="banco" value="${esc(a.banco || "")}"></label>
+    <label>Cuenta<input name="bancoCuenta" inputmode="numeric" value="${esc(a.bancoCuenta || "")}"></label>
+    <label>CLABE<input name="bancoClabe" inputmode="numeric" maxlength="18" value="${esc(a.bancoClabe || "")}"></label>
+    <label>Contrato anterior (inquilinos de antes) <small>Campos: {ARRENDADOR} {INQUILINO} {FIADOR} {LOCAL_DESCRIPCION} {GIRO} {RENTA} {RENTA_LETRA} {IVA} {DEPOSITO} {DIA_PAGO_TEXTO} {DURACION} {INICIO} {FIN}…</small><textarea name="plantillaContrato" rows="10">${esc(a.plantillaContrato)}</textarea></label>
     <label>Pagaré modelo<textarea name="plantillaPagare" rows="8">${esc(a.plantillaPagare)}</textarea></label>
     <button class="btn">Guardar ajustes</button></form>`, "#/mas");
   $("#fa").onsubmit = async ev => {
