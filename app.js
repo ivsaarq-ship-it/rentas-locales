@@ -136,6 +136,11 @@ function migrar(e) {
     for (const k of ["bancoTitular", "banco", "bancoCuenta", "bancoClabe"]) delete a[k];
     e.duenasOk = true;
   }
+  // Renovaciones hechas con 2 meses de depósito (v55 y v56): vuelve el depósito del contrato inicial.
+  if (!e.depRenovOk) {
+    for (const c of e.contratos || []) if (c.formato === "notario" && !c.renovacion && (e.contratos || []).some(x => x !== c && x.terminado && x.localId === c.localId && x.inquilino.nombre === c.inquilino.nombre)) { c.renovacion = true; c.deposito = c.depositoRecibido || c.deposito; }
+    e.depRenovOk = true;
+  }
   // «Fiador» pasa a «obligado solidario» también en los textos ya guardados en el aparato (Sandra, 8 dic 2026). En los pagarés sigue «aval».
   if (!e.sinFiador) {
     const cambia = t => String(t || "").replace(/LA PARTE FIADORA/g, "LA PARTE OBLIGADA SOLIDARIA").replace(/Fiador solidario/g, "Obligado solidario").replace(/fiador solidario/g, "obligado solidario")
@@ -739,8 +744,8 @@ function datosContrato(c) {
 const esNotario = c => c.formato === "notario";
 // Tesoro es de Sandra; los demás locales, de Alicia. Cada una firma los suyos (notario, 22 dic 2026).
 const duenaDe = localId => ((local(localId) || {}).plazaId === "TES" ? E.ajustes.arrendador : "Alicia Soto Trujillo");
-// Nivel como se dice en el contrato; si no está capturado, no se menciona.
-const NIVEL_CONTRATO = { "Planta baja": " a pie de calle", "1er nivel": " en segundo nivel", "2do nivel": " en tercer nivel", "3er nivel": " en cuarto nivel" };
+// El mismo nivel de la app (Sandra, 22 dic 2026); si no está capturado, no se menciona.
+const NIVEL_CONTRATO = { "Planta baja": " en planta baja, a pie de calle,", "1er nivel": " en 1er nivel", "2do nivel": " en 2do nivel", "3er nivel": " en 3er nivel" };
 // Limpia lo capturado para que el contrato no repita palabras que ya trae su texto («local comercial», «Banco», «m²», «Jalisco», puntos).
 const sinPunto = t => String(t || "").replace(/\s+/g, " ").trim().replace(/[\s.,;]+$/, "");
 function direccionNotario(l) {
@@ -750,18 +755,23 @@ function direccionNotario(l) {
   const pre = /^local$/i.test(sinPunto(l.numero)) ? "" : (/^local\b/i.test(l.numero) ? "" : "Local ") + sinPunto(l.numero) + ", ";
   return (base && re.test(d) ? d.replace(re, "$1" + l.numero) : pre + d).replace(/\bJal$/i, "Jalisco").toUpperCase();
 }
+// Alicia y Sandra usan el mismo domicilio (Sandra, 22 dic 2026): el que esté capturado en Ajustes.
+const domicilioNotario = () => sinPunto(domicilioPropietaria(E.ajustes.arrendador) || (propietarias().find(r => r[1]) || [])[1]);
+// Renovación: el depósito no cambia y se dice que viene del contrato inicial (Sandra, 22 dic 2026).
+const depositoTexto = c => c.renovacion ? `Se deja en calidad de depósito en garantía la cantidad de ${pesos(c.deposito)}.00 (${letras(c.deposito)}), correspondiente al depósito dejado en el contrato inicial.`
+  : `A la firma de este Contrato, "EL ARRENDATARIO" entrega a "EL ARRENDADOR" la cantidad de ${pesos(c.deposito)} (${letras(c.deposito)}), equivalente a dos (2) meses de renta, por concepto de depósito en garantía.`;
 function datosNotario(c) {
   const a = E.ajustes, f = aFecha(c.firma || hoyISO()), l = local(c.localId), pr = propietariaDe(c).toUpperCase(), nivel = NIVEL_CONTRATO[l.nivel] || "", calle = l.nivel === "Planta baja";
   const d = datosContrato(c), may = t => sinPunto(t).toUpperCase();
-  return { ...d, CIUDAD: sinPunto(a.ciudadFirma).replace(/,\s*jal(isco)?$/i, ""), INQUILINO: may(d.INQUILINO), FIADOR: may(d.FIADOR), INQ_DOMICILIO: may(d.INQ_DOMICILIO), FIA_DOMICILIO: may(d.FIA_DOMICILIO), DOM_ARRENDADORA: may(d.DOM_ARRENDADORA),
+  return { ...d, CIUDAD: sinPunto(a.ciudadFirma).replace(/,\s*jal(isco)?$/i, ""), INQUILINO: may(d.INQUILINO), FIADOR: may(d.FIADOR), INQ_DOMICILIO: may(d.INQ_DOMICILIO), FIA_DOMICILIO: may(d.FIA_DOMICILIO), DOM_ARRENDADORA: domicilioNotario().toUpperCase(),
     LOCAL_DESCRIPCION: direccionNotario(l), GIRO: sinPunto(d.GIRO), ARRENDADOR: pr + ", por su propio derecho", PROPIETARIA: pr, FIRMA_ARRENDADOR: pr,
-    NIVEL_LOCAL: nivel, PIE_TITULO: calle ? " (PIE DE CALLE)" : "", PIE_TEXTO: calle ? "al tratarse de un local a pie de calle, " : "", CLAVE_INQUILINO: may(c.inquilino.clave), CLAVE_OBLIGADO: may(c.fiador.clave), F_DIA: f.getDate(), F_MES: MESES[f.getMonth()], F_ANO: f.getFullYear(), SUPERFICIE: String(l.m2 || "").replace(/\s*(m2|m²|mts?2?|metros.*)\.?$/i, "").trim() };
+    DEPOSITO_TEXTO: depositoTexto(c), NIVEL_LOCAL: nivel, PIE_TITULO: calle ? " (PIE DE CALLE)" : "", PIE_TEXTO: calle ? "al tratarse de un local a pie de calle, " : "", CLAVE_INQUILINO: may(c.inquilino.clave), CLAVE_OBLIGADO: may(c.fiador.clave), F_DIA: f.getDate(), F_MES: MESES[f.getMonth()], F_ANO: f.getFullYear(), SUPERFICIE: String(l.m2 || "").replace(/\s*(m2|m²|mts?2?|metros.*)\.?$/i, "").trim() };
 }
 // Avisa si los datos no cuadran con el texto fijo del notario.
 function avisoNotario(c) {
   if (!esNotario(c)) return true;
-  const no = [Number(c.meses) !== 12 && `es de 1 año y este es de ${c.meses} meses`, Number(c.deposito) !== 2 * Number(c.renta) && `pide 2 meses de depósito (${pesos(2 * c.renta)}) y tienes ${pesos(c.deposito)}`,
-    /moral/.test(c.inquilino.tipo || "") && "es para personas físicas y este inquilino es empresa"].filter(Boolean);
+  const no = [Number(c.meses) !== 12 && `es de 1 año y este es de ${c.meses} meses`, !c.renovacion && Number(c.deposito) !== 2 * Number(c.renta) && `pide 2 meses de depósito (${pesos(2 * c.renta)}) y tienes ${pesos(c.deposito)}`,
+    /moral/.test(c.inquilino.tipo || "") && "es para personas físicas y este inquilino es empresa", !domicilioNotario() && "lleva el domicilio de Sandra y Alicia, y falta (ponlo en Más › Ajustes › Propietarias)"].filter(Boolean);
   return !no.length || confirm(`El contrato del notario ${no.join("; ")}.\n\n¿Generarlo de todos modos?`);
 }
 function notarioPDF(c, nombreArchivo) {
@@ -835,7 +845,7 @@ function pagaresPDF(c) {
     if (!nt) doc.text(`Renta de ${nombreMes(vence.slice(0, 7))} · Local ${l.numero}`, x + BW - 26, y + 81, { align: "right" });
     // Texto
     doc.setFont("helvetica", "normal"); doc.setFontSize(9.5);
-    const cuerpo = nt ? `Debo y pagaré incondicionalmente por este PAGARÉ a la orden de ${a.arrendador.toUpperCase()}, en su domicilio ubicado en ${sinPunto(domicilioPropietaria(a.arrendador)).toUpperCase() || "________________________________"}, precisamente el día 5 (cinco) de ${nombreMes(vence.slice(0, 7)).replace(" ", " de ")}, la cantidad de: ${montoTxt}. Valor recibido a mi entera satisfacción. Este pagaré forma parte de una serie numerada del 1 al 11 y todos están sujetos a la condición de que, al no pagarse cualquiera de ellos a su vencimiento, serán exigibles todos los que le sigan en número, además de los ya vencidos. Desde la fecha de vencimiento de este documento hasta el día de su liquidación total, causará intereses moratorios al tipo del 5% (cinco por ciento) mensual, pagadero en esta ciudad juntamente con el principal, sometiéndose las partes expresamente a la jurisdicción de los Tribunales competentes del Primer Partido Judicial del Estado de Jalisco.` : `Debo y pagaré incondicionalmente por este pagaré a la orden de ${a.arrendador.toUpperCase()}, en ${ciudad}, JALISCO, el día ${fechaPagare(vence)}, la cantidad de ${montoTxt}, valor recibido a mi entera satisfacción por concepto de renta del local ${l.numero} de ${plaza(l.plazaId).nombre}, ${plaza(l.plazaId).direccion.replace(/\.+\s*$/, "")}. Este pagaré forma parte de una serie numerada del 1 al ${N} y todos están sujetos a la condición de que, al no pagarse cualquiera de ellos a su vencimiento, serán exigibles todos los que le sigan en número, además de los ya vencidos.${a.interesPagare ? ` Causará intereses moratorios del ${a.interesPagare}% mensual desde su vencimiento hasta su liquidación.` : ""}`;
+    const cuerpo = nt ? `Debo y pagaré incondicionalmente por este PAGARÉ a la orden de ${a.arrendador.toUpperCase()}, en su domicilio ubicado en ${domicilioNotario().toUpperCase() || "________________________________"}, precisamente el día 5 (cinco) de ${nombreMes(vence.slice(0, 7)).replace(" ", " de ")}, la cantidad de: ${montoTxt}. Valor recibido a mi entera satisfacción. Este pagaré forma parte de una serie numerada del 1 al 11 y todos están sujetos a la condición de que, al no pagarse cualquiera de ellos a su vencimiento, serán exigibles todos los que le sigan en número, además de los ya vencidos. Desde la fecha de vencimiento de este documento hasta el día de su liquidación total, causará intereses moratorios al tipo del 5% (cinco por ciento) mensual, pagadero en esta ciudad juntamente con el principal, sometiéndose las partes expresamente a la jurisdicción de los Tribunales competentes del Primer Partido Judicial del Estado de Jalisco.` : `Debo y pagaré incondicionalmente por este pagaré a la orden de ${a.arrendador.toUpperCase()}, en ${ciudad}, JALISCO, el día ${fechaPagare(vence)}, la cantidad de ${montoTxt}, valor recibido a mi entera satisfacción por concepto de renta del local ${l.numero} de ${plaza(l.plazaId).nombre}, ${plaza(l.plazaId).direccion.replace(/\.+\s*$/, "")}. Este pagaré forma parte de una serie numerada del 1 al ${N} y todos están sujetos a la condición de que, al no pagarse cualquiera de ellos a su vencimiento, serán exigibles todos los que le sigan en número, además de los ya vencidos.${a.interesPagare ? ` Causará intereses moratorios del ${a.interesPagare}% mensual desde su vencimiento hasta su liquidación.` : ""}`;
     const ls = doc.splitTextToSize(cuerpo, BW - 32); doc.text(ls, x + 16, y + 106, { lineHeightFactor: 1.35 });
     // Firmas
     if (nt) { doc.setFontSize(8); doc.text(doc.splitTextToSize("Me constituyo en AVAL del suscriptor, obligándome solidariamente al pago total de este pagaré y sus intereses moratorios.", (BW - 48) / 2), x + 32 + (BW - 48) / 2, y + BH - 108); }
@@ -1897,10 +1907,10 @@ async function fotoLocal(id, campo) {
 function renovar(cid) {
   const c = E.contratos.find(x => x.id === cid);
   const fin = finC(c);
-  formulario("Renovar contrato", [["renta", "Renta nueva", "number"], ["inicio", "Inicio del nuevo contrato", "date"], ["meses", "Duración (meses)", "number"], ["deposito", `Depósito total (vacío = 2 meses; ya dejó ${pesos(c.deposito)})`, "number"]],
-    { renta: rentaRenovar(c), inicio: sumarDias(fin, 1), meses: 12, deposito: "" }, d => {
+  formulario("Renovar contrato", [["renta", "Renta nueva", "number"], ["inicio", "Inicio del nuevo contrato", "date"], ["meses", "Duración (meses)", "number"]],
+    { renta: rentaRenovar(c), inicio: sumarDias(fin, 1), meses: 12 }, d => {
       c.terminado = sumarDias(d.inicio, -1);
-      const n = { ...structuredClone(c), id: "C" + uid(), terminado: undefined, formato: "notario", propietaria: duenaDe(c.localId), renta: d.renta, deposito: d.deposito || 2 * d.renta, inicio: d.inicio, meses: d.meses, fin: finContrato(d.inicio, d.meses), cobrarDesde: d.inicio.slice(0, 7), firma: hoyISO() }; n.depositoRecibido = c.deposito; n.depositoDescuentos = ""; n.depositoNota = ""; delete n.rentaRenovacion;
+      const n = { ...structuredClone(c), id: "C" + uid(), terminado: undefined, formato: "notario", propietaria: duenaDe(c.localId), renovacion: true, renta: d.renta, deposito: c.deposito, inicio: d.inicio, meses: d.meses, fin: finContrato(d.inicio, d.meses), cobrarDesde: d.inicio.slice(0, 7), firma: hoyISO() }; n.depositoRecibido = c.deposito; n.depositoDescuentos = ""; n.depositoNota = ""; delete n.rentaRenovacion;
       // Documentos de identidad siguen; contrato y pagarés se firman de nuevo.
       n.docs = n.docs || {};
       for (const k of ["pagRenta", "pagDep", "contrato"]) delete n.docs[k];
