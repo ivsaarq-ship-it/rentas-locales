@@ -130,6 +130,14 @@ function migrar(e) {
   if (a.arrendador === "Sandra Velasco") a.arrendador = "Sandra Velasco Soto";
   if (a.propietarias === undefined) a.propietarias = a.arrendador + " | ";
   if (!a.plantillaContrato || a.plantillaContrato.startsWith(INICIO_PLANTILLA_PROVISIONAL)) a.plantillaContrato = PLANTILLA_CONTRATO;
+  // «Fiador» pasa a «obligado solidario» también en los textos ya guardados en el aparato (Sandra, 8 dic 2026). En los pagarés sigue «aval».
+  if (!e.sinFiador) {
+    const cambia = t => String(t || "").replace(/LA PARTE FIADORA/g, "LA PARTE OBLIGADA SOLIDARIA").replace(/Fiador solidario/g, "Obligado solidario").replace(/fiador solidario/g, "obligado solidario")
+      .replace(/(^|[^{A-Za-z_])FIADOR(?![A-Za-z_}])/g, "$1OBLIGADO SOLIDARIO").replace(/\bFiador\b/g, "Obligado solidario").replace(/\bfiador\b/g, "obligado solidario");
+    if (a.plantillaContrato) a.plantillaContrato = cambia(a.plantillaContrato);
+    if (a.textoRequisitos) a.textoRequisitos = cambia(a.textoRequisitos);
+    e.sinFiador = true;
+  }
   const ren = { CRE: { "158-B": "159-B" }, STM: { "6102-A": "6102-B" } };
   for (const l of e.locales) if (ren[l.plazaId] && ren[l.plazaId][l.numero]) l.numero = ren[l.plazaId][l.numero];
   return e;
